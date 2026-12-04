@@ -1,0 +1,18 @@
+[Unit]
+Description=Hanh trinh xuyen Viet - Multiplayer Party Racing Server
+After=network.target
+
+[Service]
+Type=simple
+User=www-data
+WorkingDirectory=/opt/hanh-trinh-xuyen-viet
+Environment=NODE_ENV=production
+Environment=PORT=3000
+Environment=PUBLIC_URL=https://race.lehoi.vn
+ExecStart=/usr/bin/npx tsx server.ts
+Restart=always
+RestartSec=3
+LimitNOFILE=65535
+
+[Install]
+WantedBy=multi-user.target

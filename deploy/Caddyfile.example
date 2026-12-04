@@ -1,0 +1,12 @@
+# Ví dụ cấu hình Caddy reverse proxy (Same-origin HTTP + WebSocket Socket.IO)
+# Thay race.lehoi.vn bằng tên miền thật của bạn.
+
+race.lehoi.vn {
+  encode zstd gzip
+
+  # Caddy tự động chuyển tiếp cả HTTP lẫn WebSocket Upgrade (/socket.io/*)
+  reverse_proxy 127.0.0.1:3000 {
+    header_up X-Forwarded-Proto {scheme}
+    header_up X-Forwarded-Host {host}
+  }
+}
