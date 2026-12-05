@@ -389,6 +389,7 @@ export async function createGameServer() {
           nickname?: string;
           playerId?: string;
           playerToken?: string;
+          appearance?: unknown;
         } = {},
         cb?: (res: unknown) => void,
       ) => {
@@ -399,6 +400,7 @@ export async function createGameServer() {
           nickname,
           playerId: payload?.playerId,
           playerToken: payload?.playerToken,
+          appearance: payload?.appearance,
         });
 
         if (!result.ok || !result.playerId) {
@@ -417,6 +419,22 @@ export async function createGameServer() {
         cb?.(result);
       },
     );
+
+    socket.on('player:appearance', (payload: {
+      roomCode?: string; playerId?: string; playerToken?: string; roundId?: string; appearance?: unknown;
+    } = {}, cb?: (res: unknown) => void) => {
+      if (socket.data?.role !== 'player' || socket.data.playerId !== payload?.playerId ||
+          socket.data.roomCode !== payload?.roomCode || typeof payload?.playerToken !== 'string' ||
+          typeof payload?.roundId !== 'string') {
+        cb?.({ ok: false, error: 'Invalid player session.' });
+        return;
+      }
+      const result = engine.updateAppearance({ roomCode: socket.data.roomCode,
+        playerId: socket.data.playerId, playerToken: payload.playerToken,
+        roundId: payload.roundId, appearance: payload.appearance });
+      if (result.ok) broadcastRoomSnapshot(socket.data.roomCode, true);
+      cb?.(result);
+    });
 
     socket.on(
       'player:tapBatch',

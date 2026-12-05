@@ -1,3 +1,5 @@
+import { getComposedAppearance } from './appearanceSprites';
+import { sampleCandyIdle, type CandyIdleProfile } from './candyIdleMotion';
 import {
   COTTON_PALETTES,
   COTTON_SPRITE_BY_ID,
@@ -13,8 +15,12 @@ export interface DrawCottonCandyOptions {
   hopPhase?: number; // radians for running bounce
   isMoving?: boolean;
   isFinished?: boolean;
+  idleProfile?: CandyIdleProfile;
+  idleTime?: number;
+  idleAmount?: number;
+  idleIntensity?: number;
+  reducedMotion?: boolean;
   calmIdle?: boolean;
-  joinPopProgress?: number; // 0..1 single pop-in bounce when newly joining
   facing?: 1 | -1;
   showShadow?: boolean;
 }
@@ -102,52 +108,53 @@ export function drawCottonCandyCanvas(
   const moving = opts.isMoving ?? false;
   const finished = opts.isFinished ?? false;
   const calmIdle = opts.calmIdle ?? false;
-  const pop = opts.joinPopProgress;
-  const hasPop = typeof pop === 'number' && pop >= 0 && pop < 1;
+  let hop = moving
+    ? Math.abs(Math.sin(phase)) * 9
+    : finished
+      ? Math.abs(Math.sin(phase * 1.35)) * 5.5
+      : calmIdle
+        ? 0
+        : Math.sin(phase * 0.55) * 1.4;
 
-  // Code-driven hop, lean, and squash/stretch keeping soft fluffy volume alive
-  const popArc = hasPop ? Math.sin(pop * Math.PI) * 14 : 0;
-  const popScaleBoost = hasPop ? Math.sin(pop * Math.PI) * 0.08 : 0;
+  let tilt = moving
+    ? 0.055 + Math.sin(phase) * 0.075
+    : finished
+      ? Math.sin(phase * 0.9) * 0.06
+      : calmIdle
+        ? 0
+        : Math.sin(phase * 0.4) * 0.015;
 
-  const hop = hasPop
-    ? popArc
-    : moving
-      ? Math.abs(Math.sin(phase)) * 9
-      : finished
-        ? Math.abs(Math.sin(phase * 1.35)) * 5.5
-        : calmIdle
-          ? 0
-          : Math.sin(phase * 0.55) * 1.4;
+  let stretchY = moving
+    ? 1 + Math.sin(phase * 2) * 0.06
+    : finished
+      ? 1 + Math.sin(phase * 2.7) * 0.045
+      : calmIdle
+        ? 1 + Math.sin(phase * 0.5) * 0.01
+        : 1 + Math.sin(phase * 0.8) * 0.015;
 
-  const tilt = hasPop
-    ? Math.sin(pop * Math.PI * 2) * 0.04
-    : moving
-      ? 0.055 + Math.sin(phase) * 0.075
-      : finished
-        ? Math.sin(phase * 0.9) * 0.06
-        : calmIdle
-          ? 0
-          : Math.sin(phase * 0.4) * 0.015;
+  let stretchX = moving
+    ? 1 - Math.sin(phase * 2) * 0.045
+    : finished
+      ? 1 - Math.sin(phase * 2.7) * 0.03
+      : calmIdle
+        ? 1 - Math.sin(phase * 0.5) * 0.008
+        : 1 - Math.sin(phase * 0.8) * 0.01;
 
-  const stretchY = hasPop
-    ? 1 + popScaleBoost
-    : moving
-      ? 1 + Math.sin(phase * 2) * 0.06
-      : finished
-        ? 1 + Math.sin(phase * 2.7) * 0.045
-        : calmIdle
-          ? 1 + Math.sin(phase * 0.5) * 0.01
-          : 1 + Math.sin(phase * 0.8) * 0.015;
-
-  const stretchX = hasPop
-    ? 1 - popScaleBoost * 0.5
-    : moving
-      ? 1 - Math.sin(phase * 2) * 0.045
-      : finished
-        ? 1 - Math.sin(phase * 2.7) * 0.03
-        : calmIdle
-          ? 1 - Math.sin(phase * 0.5) * 0.008
-          : 1 - Math.sin(phase * 0.8) * 0.01;
+  const idleAmount = opts.idleProfile ? (opts.idleAmount ?? 1) : 0;
+  let wiggle = 0;
+  if (opts.idleProfile && idleAmount > 0) {
+    const idle = sampleCandyIdle(opts.idleTime ?? 0, opts.idleProfile, opts.idleIntensity ?? 1);
+    const blend = (race: number, waiting: number) => race + (waiting - race) * idleAmount;
+    hop = blend(hop, idle.hop);
+    tilt = blend(tilt, idle.tilt);
+    stretchX = blend(stretchX, idle.scaleX);
+    stretchY = blend(stretchY, idle.scaleY);
+    wiggle = idle.x * idleAmount;
+  }
+  if (opts.reducedMotion) {
+    hop = tilt = wiggle = 0;
+    stretchX = stretchY = 1;
+  }
 
   ctx.save();
   ctx.translate(opts.x, opts.y);
@@ -156,6 +163,8 @@ export function drawCottonCandyCanvas(
 
   // Soft warm contact shadow anchored on the ground directly beneath the feet
   if (opts.showShadow !== false) {
+    const originalAlpha = ctx.globalAlpha;
+    ctx.globalAlpha *= Math.max(0.4, 1 - hop / 24);
     const shadowScale = Math.max(0.62, 1 - hop / 24);
     const sh = isSoftwareCanvas ? null : getShadowCanvas();
     if (sh) {
@@ -176,10 +185,11 @@ export function drawCottonCandyCanvas(
       );
       ctx.fill();
     }
+    ctx.globalAlpha = originalAlpha;
   }
 
   // Pivot around foot-ground contact point with bounce + lean + squash/stretch
-  ctx.translate(0, -hop * scale);
+  ctx.translate(wiggle * scale, -hop * scale);
   ctx.rotate(tilt);
   ctx.scale(scale * stretchX, scale * stretchY);
 
@@ -193,6 +203,17 @@ export function drawCottonCandyCanvas(
   const drawH = BASE_DRAW_SIZE;
   const drawX = -drawW * SPRITE_ANCHOR_X_RATIO;
   const drawY = -drawH * SPRITE_ANCHOR_Y_RATIO;
+
+  if (character.appearance?.kind === 'modular') {
+    const composed = getComposedAppearance(character.appearance);
+    if (composed) ctx.drawImage(composed, drawX, drawY, drawW, drawH);
+    else {
+      const body = tryLoadOptionalImage(spriteUrl);
+      if (body) ctx.drawImage(body, drawX, drawY, drawW, drawH);
+    }
+    ctx.restore();
+    return;
+  }
 
   if (scale > 1.05 || isSoftwareCanvas) {
     const fullImg = tryLoadOptionalImage(spriteUrl);

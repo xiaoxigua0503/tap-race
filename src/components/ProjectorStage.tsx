@@ -1,3 +1,4 @@
+import { CandyPortrait } from './CandyPortrait';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import QRCode from 'qrcode';
 import { io, type Socket } from 'socket.io-client';
@@ -494,13 +495,7 @@ export function ProjectorStage({
                     >
                       {p.finishedPlace ?? idx + 1}
                     </span>
-                    <img
-                      src={p.character.spriteUrl}
-                      alt=""
-                      width={18}
-                      height={18}
-                      className="w-[18px] h-[18px] object-contain shrink-0"
-                    />
+                    <CandyPortrait character={p.character} size={18} />
                     <span className="truncate font-semibold text-[#FFF9EE]">
                       {p.nickname}
                     </span>

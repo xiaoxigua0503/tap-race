@@ -1,0 +1,34 @@
+<!doctype html><html lang="vi"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Candy fitting review</title>
+<style>body{margin:0;background:#f9f1e3;color:#3e3029;font:14px system-ui}header{padding:20px 30px;background:#fff9ed}h1{font-size:24px;margin:0 0 8px}button{padding:8px 16px;margin:4px;border:1px solid #cdbb9e;border-radius:10px;background:#fff9ed}canvas{display:block;margin:auto;max-width:100%;height:auto}p{margin:8px 0}</style>
+<header><h1>Kiểm tra ghép phụ kiện · Hành trình xuyên Việt</h1><p>Ảnh và chuyển động từ cùng bộ ghép dùng trong game. Chọn chế độ để kiểm tra chỗ tiếp xúc.</p><button data-mode="stand">Đứng</button><button data-mode="jump">Nhảy</button><button data-mode="run">Chạy</button><button data-mode="live">Chuyển động liên tục</button></header>
+<canvas id="review" width="1800" height="1440"></canvas>
+<script type="module">
+import { composeAppearance } from '/src/game/appearanceSprites.ts';
+import { characterFromAppearance, BODY_DESIGNS, ITEMS } from '/src/shared/appearance.ts';
+import { drawCottonCandyCanvas } from '/src/game/cottonCandyRenderer.ts';
+import { createCandyIdleProfile } from '/src/game/candyIdleMotion.ts';
+const canvas=document.querySelector('canvas'),ctx=canvas.getContext('2d');let mode=new URLSearchParams(location.search).get('pose')||'stand';
+const single=new URLSearchParams(location.search).get('single')==='1';
+const outfits=new URLSearchParams(location.search).get('outfits')==='1';
+const options=[{name:'Không phụ kiện',headId:'none',neckId:'none',heldId:'none'},...ITEMS.map(i=>({name:i.label.split(' / ')[0],headId:'none',neckId:'none',heldId:'none',[i.slot==='head'?'headId':i.slot==='neck'?'neckId':'heldId']:i.id})),{name:'Nón + khăn + quạt',headId:'non-la',neckId:'scarf',heldId:'fan'},{name:'Khăn đóng + khăn đỏ + lúa',headId:'turban',neckId:'bandana',heldId:'rice'},{name:'Sen + khăn + huy hiệu',headId:'lotus',neckId:'scarf',heldId:'drum'}];
+const specs=single? [{name:'Đứng',headId:'non-la',neckId:'scarf',heldId:'fan'},{name:'Nhảy',headId:'non-la',neckId:'scarf',heldId:'fan'},{name:'Chạy',headId:'non-la',neckId:'scarf',heldId:'fan'}] : options;
+const bodies=single?BODY_DESIGNS.slice(0,1):BODY_DESIGNS;
+const cells=[];
+for(let row=0;row<bodies.length;row++)for(let col=0;col<specs.length;col++){
+ const body=bodies[row],spec=specs[col];const appearance={kind:'modular',bodyId:body.id,colorId:single?'cream':['cream','pink','mint','mango','lilac','blue'][row],headId:spec.headId,neckId:spec.neckId,heldId:spec.heldId};
+ const sprite=await composeAppearance(appearance);cells.push({row,col,body,spec,character:characterFromAppearance(appearance),sprite,id:`${body.id}-${col}`});
+}
+if(outfits){
+ cells.splice(0,cells.length,...BODY_DESIGNS.map((body,i)=>({body,row:Math.floor(i/3),col:i%3,...cells.find(c=>c.body.id===body.id&&c.col===9+i%3)})).map((c,i)=>({...c,row:Math.floor(i/3),col:i%3})));
+ canvas.width=1500;canvas.height=1100;
+}else if(single){canvas.width=1200;canvas.height=560;}else{canvas.width=2400;canvas.height=1500;}
+window.reviewReady=true;window.reviewCells=cells;window.setReviewMode=m=>{mode=m;};
+document.querySelectorAll('button').forEach(b=>b.onclick=()=>mode=b.dataset.mode);
+function frame(now){ctx.fillStyle='#f9f1e3';ctx.fillRect(0,0,canvas.width,canvas.height);const cw=canvas.width/(outfits?3:specs.length),ch=canvas.height/(outfits?2:bodies.length);
+ for(const cell of cells){const x=(cell.col+.5)*cw,y=(cell.row+1)*ch-35;ctx.fillStyle='#e5d9c7';ctx.fillRect(cell.col*cw,cell.row*ch,cw,1);ctx.font=single||outfits?'bold 23px system-ui':'bold 14px system-ui';ctx.textAlign='center';ctx.fillStyle='#644b39';ctx.fillText(cell.spec.name,x,cell.row*ch+25);
+ const profile={...createCandyIdleProfile(cell.id),phase:0};const state=single?['stand','jump','run'][cell.col]:mode;
+ drawCottonCandyCanvas(ctx,cell.character,{x,y,scale:single?4.2:outfits?4.4:1.85,showShadow:true,reducedMotion:state==='stand',isMoving:state==='run',hopPhase:1.1,idleProfile:state==='jump'||state==='live'?profile:undefined,idleTime:state==='live'?now/1000:profile.period*.44,idleAmount:1,idleIntensity:1});
+ if(!single){ctx.font='12px system-ui';ctx.fillText(cell.body.label,x,y+23);}
+ }window.reviewFrames=(window.reviewFrames||0)+1;requestAnimationFrame(frame);}
+requestAnimationFrame(frame);
+</script></html>

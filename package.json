@@ -10,7 +10,8 @@
     "preview": "vite preview",
     "clean": "rm -rf dist server.js",
     "lint": "tsc --noEmit",
-    "test": "tsx --test src/game/raceEngine.test.ts src/shared/publicUrl.test.ts",
+    "test": "tsx --test src/game/raceEngine.test.ts src/game/candyIdleMotion.test.ts src/shared/publicUrl.test.ts src/shared/appearance.test.ts",
+    "test:visual": "node scripts/checkCandyFitting.mjs",
     "loadtest": "tsx scripts/loadTest100.ts"
   },
   "dependencies": {
@@ -33,14 +34,16 @@
     "vite": "^8.3.0"
   },
   "devDependencies": {
+    "@types/express": "^4.17.21",
     "@types/node": "^22.14.0",
     "@types/react": "^19.3.0",
     "@types/react-dom": "^19.3.0",
     "autoprefixer": "^10.4.21",
-    "esbuild": "^0.25.0",
     "tailwindcss": "^4.3.3",
     "tsx": "^4.21.0",
-    "typescript": "^7.0.2",
-    "@types/express": "^4.17.21"
+    "typescript": "^7.0.2"
+  },
+  "overrides": {
+    "ws": "8.23.1"
   }
 }

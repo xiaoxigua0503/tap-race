@@ -1,3 +1,5 @@
+import { CandyCustomizer } from './CandyCustomizer';
+import { DEFAULT_APPEARANCE, type Appearance } from '../shared/appearance';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { io, type Socket } from 'socket.io-client';
 import { ArrowLeft, Trophy, WifiOff } from 'lucide-react';
@@ -38,6 +40,7 @@ export function PhoneView({ initialRoomCode = '', onExitToHome }: PhoneViewProps
   const [nicknameInput, setNicknameInput] = useState<string>('');
   const [joinError, setJoinError] = useState<string>('');
   const [joining, setJoining] = useState<boolean>(false);
+  const [styling, setStyling] = useState(false);
 
   const [connected, setConnected] = useState<boolean>(false);
   const [playerState, setPlayerState] = useState<PhonePlayerState | null>(null);
@@ -66,6 +69,7 @@ export function PhoneView({ initialRoomCode = '', onExitToHome }: PhoneViewProps
       pendingTapsRef.current = 0;
       setLocalTapCount(0);
     }
+    if (next.status !== 'lobby') setStyling(false);
     setPlayerState(next);
   }, []);
 
@@ -275,6 +279,7 @@ export function PhoneView({ initialRoomCode = '', onExitToHome }: PhoneViewProps
           sessionStorage.setItem(PLAYER_SESSION_KEY, JSON.stringify(saved));
         } catch {}
         applyServerState(res.state);
+        setStyling(res.state.status === 'lobby');
       },
     );
   };
@@ -425,6 +430,28 @@ export function PhoneView({ initialRoomCode = '', onExitToHome }: PhoneViewProps
     );
   }
 
+  if (styling && playerState.status === 'lobby') {
+    return <CandyCustomizer initial={playerState.player.character.appearance ?? DEFAULT_APPEARANCE}
+      motionId={playerState.player.id} connected={connected}
+      onReady={(appearance: Appearance) => new Promise(resolve => {
+        const session = sessionRef.current;
+        const socket = socketRef.current;
+        if (!session || !socket?.connected) { resolve('Đang kết nối / Reconnecting…'); return; }
+        socket.timeout(6000).emit('player:appearance', {
+          ...session, roundId: playerState.roundId, appearance,
+        }, (error: Error | null, res: { ok: boolean; error?: string; state?: PhonePlayerState }) => {
+          if (error) { resolve('Chưa lưu được / Save timed out. Try again.'); return; }
+          if (!res?.ok || !res.state) { resolve(res?.error || 'Could not save candy.'); return; }
+          // A delayed lobby acknowledgement must not reopen styling over a newer countdown.
+          if (stateRef.current?.status === 'lobby' && stateRef.current.roundId === res.state.roundId) {
+            applyServerState(res.state);
+          }
+          setStyling(false);
+          resolve(null);
+        });
+      })} />;
+  }
+
   // ==============================================================
   // CONTROLLER SCREEN (Lobby -> Countdown -> Tap -> Finished/Podium)
   // ==============================================================
@@ -489,7 +516,9 @@ export function PhoneView({ initialRoomCode = '', onExitToHome }: PhoneViewProps
           <CottonCandyAvatar
             character={player.character}
             size={122}
-            animate={canTap}
+            animate={playerState.status === 'countdown' || canTap}
+            idle={playerState.status === 'lobby'}
+            motionId={player.id}
             isFinished={player.finishedPlace !== null}
             className="relative z-10"
           />
@@ -498,6 +527,8 @@ export function PhoneView({ initialRoomCode = '', onExitToHome }: PhoneViewProps
         <p className="mt-1.5 font-display text-base font-extrabold text-[#2A1810] text-center">
           {player.character.displayLabel}
         </p>
+
+        {playerState.status === 'lobby' && <button type="button" data-testid="edit-candy" onClick={() => setStyling(true)} className="mt-2 rounded-xl bg-[#DDF3E9] text-[#125C53] px-4 py-2 font-bold text-sm cursor-pointer">Tạo kẹo của bạn / Style your candy</button>}
 
         {/* Compact Rank & Progress */}
         <div className="mt-3.5 w-full grid grid-cols-2 gap-3 text-center pt-3 border-t border-[#EFE1C6]">

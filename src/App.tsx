@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { MonitorPlay, Smartphone } from 'lucide-react';
 import { HostView } from './components/HostView';
 import { PhoneView } from './components/PhoneView';
@@ -9,6 +9,18 @@ import { ALL_CHARACTER_COMBOS, createCharacterFromCombo } from './shared/charact
 type AppMode = 'landing' | 'host' | 'phone' | 'projector';
 
 export default function App() {
+  useEffect(() => {
+    const syncVisibility = () => {
+      document.documentElement.dataset.candyMotionPaused = String(document.hidden);
+    };
+    syncVisibility();
+    document.addEventListener('visibilitychange', syncVisibility);
+    return () => {
+      document.removeEventListener('visibilitychange', syncVisibility);
+      delete document.documentElement.dataset.candyMotionPaused;
+    };
+  }, []);
+
   const urlParams = useMemo(() => {
     if (typeof window === 'undefined') return new URLSearchParams();
     return new URLSearchParams(window.location.search);
@@ -152,7 +164,7 @@ export default function App() {
             key={item.char.comboKey}
             className={`${idx === 0 || idx === 4 ? 'hidden sm:block' : 'block'}`}
           >
-            <CottonCandyAvatar character={item.char} size={item.size} />
+            <CottonCandyAvatar character={item.char} size={item.size} idle expressive motionId={`title-${item.char.spriteId}`} />
           </div>
         ))}
       </div>

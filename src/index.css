@@ -90,3 +90,139 @@ body {
 .animate-countdown-pop {
   animation: countdown-pop 280ms cubic-bezier(0.16, 1, 0.3, 1) both;
 }
+
+/* Foot contact is normalized to (128, 240) in every transparent 256px sprite. */
+@property --idle-weight { syntax: '<number>'; inherits: true; initial-value: 0; }
+@property --run-weight { syntax: '<number>'; inherits: true; initial-value: 0; }
+@property --beat-hop { syntax: '<number>'; inherits: true; initial-value: 0; }
+@property --beat-squash { syntax: '<number>'; inherits: true; initial-value: 0; }
+@property --beat-sway { syntax: '<number>'; inherits: true; initial-value: 0; }
+@property --run-hop { syntax: '<number>'; inherits: true; initial-value: 0; }
+@property --run-stretch { syntax: '<number>'; inherits: true; initial-value: 0; }
+
+.candy-avatar {
+  transition: --idle-weight 220ms ease-out, --run-weight 220ms ease-out;
+  animation: candy-idle-beats var(--idle-duration) var(--idle-delay) linear infinite,
+    candy-running var(--run-duration) linear infinite;
+}
+.candy-idle-pose, .candy-run-pose { transform-origin: 50% 93.75%; }
+.candy-idle-pose {
+  transform:
+    translate(calc(var(--beat-sway) * var(--wiggle) * var(--direction) * var(--idle-weight)),
+      calc(-1 * var(--beat-hop) * var(--hop-height) * var(--idle-weight)))
+    rotate(calc(var(--beat-sway) * var(--tilt) * var(--idle-weight)))
+    scale(calc(1 + var(--beat-squash) * 0.085 * var(--idle-weight)),
+      calc(1 - var(--beat-squash) * 0.10 * var(--idle-weight)));
+}
+.candy-run-pose {
+  transform: translateY(calc(-1 * var(--run-hop) * var(--run-height) * var(--run-weight)))
+    rotate(calc((0.055 + var(--run-stretch) * 0.075) * var(--run-weight) * 1rad))
+    scale(calc(1 - var(--run-stretch) * 0.045 * var(--run-weight)),
+      calc(1 + var(--run-stretch) * 0.06 * var(--run-weight)));
+}
+.candy-contact-shadow {
+  width: 44%; height: 10%; left: 28%; top: 90%;
+  background: #361e0e;
+  opacity: calc(0.27 - var(--beat-hop) * 0.09 * var(--idle-weight) - var(--run-hop) * 0.09 * var(--run-weight));
+  transform: scale(calc(1 - var(--beat-hop) * 0.25 * var(--idle-weight) - var(--run-hop) * 0.25 * var(--run-weight)));
+}
+@keyframes candy-running {
+  0%, 50%, 100% { --run-hop: 0; --run-stretch: 0; }
+  12.5% { --run-hop: 0.707; --run-stretch: 1; }
+  25% { --run-hop: 1; --run-stretch: 0; }
+  37.5% { --run-hop: 0.707; --run-stretch: -1; }
+  62.5% { --run-hop: 0.707; --run-stretch: 1; }
+  75% { --run-hop: 1; --run-stretch: 0; }
+  87.5% { --run-hop: 0.707; --run-stretch: -1; }
+}
+html[data-candy-motion-paused='true'] .candy-avatar { animation-play-state: paused; }
+@media (prefers-reduced-motion: reduce) {
+  .candy-avatar { animation: none; transition: none; }
+  .candy-idle-pose, .candy-run-pose, .candy-contact-shadow { transform: none; }
+  .candy-contact-shadow { opacity: 0.27; }
+}
+
+/* Sampled from sampleCandyIdleBeat: planted pauses, high hop, double hop. */
+@keyframes candy-idle-beats {
+  0.0000% { --beat-hop: 0.0000; --beat-squash: 0.0000; --beat-sway: 0.0000; }
+  1.7500% { --beat-hop: 0.0000; --beat-squash: 0.7071; --beat-sway: 0.2181; }
+  3.5000% { --beat-hop: 0.0000; --beat-squash: 1.0000; --beat-sway: 0.4258; }
+  4.5000% { --beat-hop: 0.0000; --beat-squash: 0.1500; --beat-sway: 0.5358; }
+  5.5000% { --beat-hop: 0.0000; --beat-squash: -0.7000; --beat-sway: 0.6374; }
+  6.8750% { --beat-hop: 0.3827; --beat-squash: -0.6125; --beat-sway: 0.7604; }
+  8.2500% { --beat-hop: 0.7071; --beat-squash: -0.5250; --beat-sway: 0.8607; }
+  9.6250% { --beat-hop: 0.9239; --beat-squash: -0.4375; --beat-sway: 0.9354; }
+  11.0000% { --beat-hop: 1.0000; --beat-squash: -0.3500; --beat-sway: 0.9823; }
+  12.3750% { --beat-hop: 0.9239; --beat-squash: -0.2625; --beat-sway: 0.9999; }
+  13.7500% { --beat-hop: 0.7071; --beat-squash: -0.1750; --beat-sway: 0.9877; }
+  15.1250% { --beat-hop: 0.3827; --beat-squash: -0.0875; --beat-sway: 0.9461; }
+  16.5000% { --beat-hop: 0.0000; --beat-squash: 0.0000; --beat-sway: 0.8763; }
+  17.7500% { --beat-hop: 0.0000; --beat-squash: 0.8000; --beat-sway: 0.7902; }
+  19.0000% { --beat-hop: 0.0000; --beat-squash: 0.0000; --beat-sway: 0.6845; }
+  22.0000% { --beat-hop: 0.0000; --beat-squash: 0.0000; --beat-sway: 0.3681; }
+  25.0000% { --beat-hop: 0.0000; --beat-squash: 0.0000; --beat-sway: 0.0000; }
+  26.7500% { --beat-hop: 0.0000; --beat-squash: 0.7071; --beat-sway: -0.2181; }
+  28.5000% { --beat-hop: 0.0000; --beat-squash: 1.0000; --beat-sway: -0.4258; }
+  29.5000% { --beat-hop: 0.0000; --beat-squash: 0.1500; --beat-sway: -0.5358; }
+  30.5000% { --beat-hop: 0.0000; --beat-squash: -0.7000; --beat-sway: -0.6374; }
+  31.8750% { --beat-hop: 0.3827; --beat-squash: -0.6125; --beat-sway: -0.7604; }
+  33.2500% { --beat-hop: 0.7071; --beat-squash: -0.5250; --beat-sway: -0.8607; }
+  34.6250% { --beat-hop: 0.9239; --beat-squash: -0.4375; --beat-sway: -0.9354; }
+  36.0000% { --beat-hop: 1.0000; --beat-squash: -0.3500; --beat-sway: -0.9823; }
+  37.3750% { --beat-hop: 0.9239; --beat-squash: -0.2625; --beat-sway: -0.9999; }
+  38.7500% { --beat-hop: 0.7071; --beat-squash: -0.1750; --beat-sway: -0.9877; }
+  40.1250% { --beat-hop: 0.3827; --beat-squash: -0.0875; --beat-sway: -0.9461; }
+  41.5000% { --beat-hop: 0.0000; --beat-squash: 0.0000; --beat-sway: -0.8763; }
+  42.7500% { --beat-hop: 0.0000; --beat-squash: 0.8000; --beat-sway: -0.7902; }
+  44.0000% { --beat-hop: 0.0000; --beat-squash: 0.0000; --beat-sway: -0.6845; }
+  47.0000% { --beat-hop: 0.0000; --beat-squash: 0.0000; --beat-sway: -0.3681; }
+  50.0000% { --beat-hop: 0.0000; --beat-squash: 0.0000; --beat-sway: 0.0000; }
+  51.7500% { --beat-hop: 0.0000; --beat-squash: 0.7071; --beat-sway: 0.2181; }
+  53.5000% { --beat-hop: 0.0000; --beat-squash: 1.0000; --beat-sway: 0.4258; }
+  54.5000% { --beat-hop: 0.0000; --beat-squash: 0.1500; --beat-sway: 0.5358; }
+  55.5000% { --beat-hop: 0.0000; --beat-squash: -0.7000; --beat-sway: 0.6374; }
+  56.8750% { --beat-hop: 0.5740; --beat-squash: -0.6125; --beat-sway: 0.7604; }
+  58.2500% { --beat-hop: 1.0607; --beat-squash: -0.5250; --beat-sway: 0.8607; }
+  59.6250% { --beat-hop: 1.3858; --beat-squash: -0.4375; --beat-sway: 0.9354; }
+  61.0000% { --beat-hop: 1.5000; --beat-squash: -0.3500; --beat-sway: 0.9823; }
+  62.3750% { --beat-hop: 1.3858; --beat-squash: -0.2625; --beat-sway: 0.9999; }
+  63.7500% { --beat-hop: 1.0607; --beat-squash: -0.1750; --beat-sway: 0.9877; }
+  65.1250% { --beat-hop: 0.5740; --beat-squash: -0.0875; --beat-sway: 0.9461; }
+  66.5000% { --beat-hop: 0.0000; --beat-squash: 0.0000; --beat-sway: 0.8763; }
+  67.7500% { --beat-hop: 0.0000; --beat-squash: 0.8000; --beat-sway: 0.7902; }
+  69.0000% { --beat-hop: 0.0000; --beat-squash: 0.0000; --beat-sway: 0.6845; }
+  72.0000% { --beat-hop: 0.0000; --beat-squash: 0.0000; --beat-sway: 0.3681; }
+  75.0000% { --beat-hop: 0.0000; --beat-squash: 0.0000; --beat-sway: 0.0000; }
+  75.8400% { --beat-hop: 0.0000; --beat-squash: 0.7071; --beat-sway: -0.2181; }
+  76.6800% { --beat-hop: 0.0000; --beat-squash: 1.0000; --beat-sway: -0.4258; }
+  77.1600% { --beat-hop: 0.0000; --beat-squash: 0.1500; --beat-sway: -0.5358; }
+  77.6400% { --beat-hop: 0.0000; --beat-squash: -0.7000; --beat-sway: -0.6374; }
+  78.3000% { --beat-hop: 0.2985; --beat-squash: -0.6125; --beat-sway: -0.7604; }
+  78.9600% { --beat-hop: 0.5515; --beat-squash: -0.5250; --beat-sway: -0.8607; }
+  79.6200% { --beat-hop: 0.7206; --beat-squash: -0.4375; --beat-sway: -0.9354; }
+  80.2800% { --beat-hop: 0.7800; --beat-squash: -0.3500; --beat-sway: -0.9823; }
+  80.9400% { --beat-hop: 0.7206; --beat-squash: -0.2625; --beat-sway: -0.9999; }
+  81.6000% { --beat-hop: 0.5515; --beat-squash: -0.1750; --beat-sway: -0.9877; }
+  82.2600% { --beat-hop: 0.2985; --beat-squash: -0.0875; --beat-sway: -0.9461; }
+  82.9200% { --beat-hop: 0.0000; --beat-squash: 0.0000; --beat-sway: -0.8763; }
+  83.5200% { --beat-hop: 0.0000; --beat-squash: 0.8000; --beat-sway: -0.7902; }
+  84.1200% { --beat-hop: 0.0000; --beat-squash: 0.0000; --beat-sway: -0.6845; }
+  85.5600% { --beat-hop: 0.0000; --beat-squash: 0.0000; --beat-sway: -0.3681; }
+  87.0000% { --beat-hop: 0.0000; --beat-squash: 0.0000; --beat-sway: -0.0000; }
+  87.9100% { --beat-hop: 0.0000; --beat-squash: 0.7071; --beat-sway: -0.2181; }
+  88.8200% { --beat-hop: 0.0000; --beat-squash: 1.0000; --beat-sway: -0.4258; }
+  89.3400% { --beat-hop: 0.0000; --beat-squash: 0.1500; --beat-sway: -0.5358; }
+  89.8600% { --beat-hop: 0.0000; --beat-squash: -0.7000; --beat-sway: -0.6374; }
+  90.5750% { --beat-hop: 0.2985; --beat-squash: -0.6125; --beat-sway: -0.7604; }
+  91.2900% { --beat-hop: 0.5515; --beat-squash: -0.5250; --beat-sway: -0.8607; }
+  92.0050% { --beat-hop: 0.7206; --beat-squash: -0.4375; --beat-sway: -0.9354; }
+  92.7200% { --beat-hop: 0.7800; --beat-squash: -0.3500; --beat-sway: -0.9823; }
+  93.4350% { --beat-hop: 0.7206; --beat-squash: -0.2625; --beat-sway: -0.9999; }
+  94.1500% { --beat-hop: 0.5515; --beat-squash: -0.1750; --beat-sway: -0.9877; }
+  94.8650% { --beat-hop: 0.2985; --beat-squash: -0.0875; --beat-sway: -0.9461; }
+  95.5800% { --beat-hop: 0.0000; --beat-squash: -0.0000; --beat-sway: -0.8763; }
+  96.2300% { --beat-hop: 0.0000; --beat-squash: 0.8000; --beat-sway: -0.7902; }
+  96.8800% { --beat-hop: 0.0000; --beat-squash: 0.0000; --beat-sway: -0.6845; }
+  98.4400% { --beat-hop: 0.0000; --beat-squash: 0.0000; --beat-sway: -0.3681; }
+  100.0000% { --beat-hop: 0.0000; --beat-squash: 0.0000; --beat-sway: 0.0000; }
+}

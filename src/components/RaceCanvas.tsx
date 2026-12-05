@@ -1,3 +1,4 @@
+import { createCandyIdleProfile, type CandyIdleProfile } from '../game/candyIdleMotion';
 import { useEffect, useRef } from 'react';
 import { isSoftwareCanvasMode } from '../game/assetsRegistry';
 import {
@@ -22,7 +23,7 @@ interface RacerVisualState {
   distanceAccum: number;
   lastProgress: number;
   lastMovedAtMs: number;
-  joinedAtMs: number;
+  idleProfile: CandyIdleProfile;
 }
 
 interface SugarParticle {
@@ -121,14 +122,14 @@ export function RaceCanvas({ snapshot, onSceneChange }: RaceCanvasProps) {
     const observer = new ResizeObserver(syncSize);
     observer.observe(container);
 
-    let initializedRoster = false;
+    const motionPreference = window.matchMedia('(prefers-reduced-motion: reduce)');
     let rafId = 0;
     let timerId = 0;
     let destroyed = false;
     let lastFrameMs = performance.now();
 
     const frame = (nowMs: number) => {
-      if (destroyed) return;
+      if (destroyed || document.hidden) return;
       const frameStart = performance.now();
       const dt = Math.min(0.05, Math.max(0.001, (nowMs - lastFrameMs) / 1000));
       lastFrameMs = nowMs;
@@ -149,13 +150,12 @@ export function RaceCanvas({ snapshot, onSceneChange }: RaceCanvasProps) {
             distanceAccum: p.progress * 100,
             lastProgress: p.progress,
             lastMovedAtMs: 0,
-            joinedAtMs: initializedRoster && snap.status === 'lobby' ? nowMs : -9999,
+            idleProfile: createCandyIdleProfile(p.id),
           });
         } else {
           existing.player = p;
         }
       }
-      initializedRoster = true;
       for (const id of racerStates.keys()) {
         if (!activeIds.has(id)) {
           racerStates.delete(id);
@@ -299,12 +299,6 @@ export function RaceCanvas({ snapshot, onSceneChange }: RaceCanvasProps) {
             (Math.abs(p.progress - item.displayProgress) > 0.0003 ||
               nowMs - item.lastMovedAtMs < 240));
 
-        const joinAgeMs = nowMs - item.joinedAtMs;
-        const joinPopProgress =
-          snap.status === 'lobby' && joinAgeMs >= 0 && joinAgeMs < 620
-            ? joinAgeMs / 620
-            : undefined;
-
         ctx.save();
         if (!p.connected && !p.isBot) {
           ctx.globalAlpha = 0.58;
@@ -322,7 +316,11 @@ export function RaceCanvas({ snapshot, onSceneChange }: RaceCanvasProps) {
           isMoving,
           isFinished: p.finishedPlace !== null,
           calmIdle: snap.status === 'lobby',
-          joinPopProgress,
+          idleProfile: item.idleProfile,
+          idleTime: timeSec,
+          idleIntensity: count > 60 ? 0.5 : count > 30 ? 0.65 : 0.85,
+          idleAmount: item.lobbyBlend,
+          reducedMotion: motionPreference.matches,
           showShadow: true,
         });
         ctx.restore();
@@ -411,13 +409,21 @@ export function RaceCanvas({ snapshot, onSceneChange }: RaceCanvasProps) {
     };
 
     onSceneChangeRef.current?.(VIETNAM_SCENES[0]);
-    rafId = requestAnimationFrame(frame);
+    const syncVisibility = () => {
+      cancelAnimationFrame(rafId);
+      clearTimeout(timerId);
+      lastFrameMs = performance.now();
+      if (!document.hidden) rafId = requestAnimationFrame(frame);
+    };
+    document.addEventListener('visibilitychange', syncVisibility);
+    syncVisibility();
 
     return () => {
       destroyed = true;
       cancelAnimationFrame(rafId);
       clearTimeout(timerId);
       observer.disconnect();
+      document.removeEventListener('visibilitychange', syncVisibility);
     };
   }, []);
 

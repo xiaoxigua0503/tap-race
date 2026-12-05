@@ -1,3 +1,4 @@
+import type { Appearance } from './appearance';
 export type RoomStatus = 'lobby' | 'countdown' | 'racing' | 'podium' | 'aborted';
 
 export type CottonSilhouette =
@@ -43,6 +44,7 @@ export type CottonSpriteId =
 export type CottonExpression = 'happy' | 'cheerful' | 'determined' | 'wink';
 
 export interface CottonCharacter {
+  appearance?: Appearance;
   comboKey: string;
   spriteId: CottonSpriteId;
   spriteUrl: string;

@@ -1,3 +1,4 @@
+import { BODY_DESIGNS, BODY_COLORS, appearanceKey, type Appearance } from '../src/shared/appearance';
 import assert from 'node:assert/strict';
 import { io, type Socket } from 'socket.io-client';
 import { createGameServer } from '../server';
@@ -135,6 +136,31 @@ async function main() {
 
   console.log(`[LoadTest] All ${clients.length} clients joined room ${roomCode}`);
 
+  const appearances = new Map<string, Appearance>();
+  await Promise.all(clients.map(async (c, i) => {
+    const appearance: Appearance = { kind: 'modular', bodyId: BODY_DESIGNS[i % 6].id,
+      colorId: BODY_COLORS[Math.floor(i / 6) % 6].id,
+      headId: (['none', 'non-la', 'turban', 'lotus'] as const)[Math.floor(i / 36) % 4],
+      neckId: i % 2 ? 'scarf' : 'bandana', heldId: i % 3 ? 'fan' : 'drum' };
+    appearances.set(c.playerId, appearance);
+    const res = await new Promise<{ ok: boolean; state?: PhonePlayerState }>(resolve => c.socket.emit('player:appearance',
+      { roomCode, playerId: c.playerId, playerToken: c.playerToken, roundId: c.roundId, appearance }, resolve));
+    assert.equal(res.ok, true);
+    assert.deepEqual(res.state!.player.character.appearance, appearance);
+    assert.equal(res.state!.player.acceptedTaps, 0);
+  }));
+  const observer = io(targetUrl, { transports: ['websocket'], forceNew: true });
+  await new Promise<void>(resolve => observer.once('connect', resolve));
+  const watching = await new Promise<{ ok: boolean; snapshot: RoomSnapshot }>(resolve => observer.emit('projector:watch', { roomCode }, resolve));
+  assert.equal(watching.ok, true);
+  for (const player of watching.snapshot.players) assert.deepEqual(player.character.appearance, appearances.get(player.id));
+  const first = clients[0];
+  const rejoined = await new Promise<{ ok: boolean; state: PhonePlayerState }>(resolve => first.socket.emit('player:join',
+    { roomCode, nickname: 'Ignored', playerId: first.playerId, playerToken: first.playerToken }, resolve));
+  assert.equal(rejoined.ok, true);
+  assert.deepEqual(rejoined.state.player.character.appearance, appearances.get(first.playerId));
+  console.log('[LoadTest] 100 styles saved, shared with projector, and retained on reconnect');
+
   // Verify 101st client is rejected gracefully
   const sock101 = io(targetUrl, { transports: ['websocket'], forceNew: true });
   await new Promise<void>((resolve) => sock101.once('connect', () => resolve()));
@@ -153,6 +179,9 @@ async function main() {
     hostSocket.emit('host:start', { roomCode, hostSecret }, resolve);
   });
   assert.equal(startRes.ok, true);
+  const locked = await new Promise<{ ok: boolean }>(resolve => first.socket.emit('player:appearance',
+    { roomCode, playerId: first.playerId, playerToken: first.playerToken, roundId: first.roundId, appearance: { kind: 'preset', presetId: 'candy-01' } }, resolve));
+  assert.equal(locked.ok, false, 'styling must lock immediately at countdown');
   await goPromise;
   console.log('[LoadTest] Countdown complete -> GO received!');
 
@@ -194,6 +223,7 @@ async function main() {
   assert.ok(podiumSnapshot, 'Race did not reach podium within timeout');
   const podium = (podiumSnapshot as RoomSnapshot).podium;
   assert.equal(podium.length, 3, 'Podium must have exactly 3 finishers');
+  for (const player of podium) assert.equal(appearanceKey(player.character.appearance!), appearanceKey(appearances.get(player.id)!));
 
   const advancedClients = clients.filter((c) => c.acceptedTaps > 0).length;
   const updatedClients = clients.filter((c) => c.updatesReceived > 0).length;
@@ -209,6 +239,7 @@ async function main() {
   assert.equal(updatedClients, 100, 'Every client should receive updates');
 
   for (const c of clients) c.socket.disconnect();
+  observer.disconnect();
   hostSocket.disconnect();
   if (serverHandle) {
     await new Promise<void>((resolve) => serverHandle!.server.close(() => resolve()));

@@ -1,3 +1,4 @@
+import { DEFAULT_APPEARANCE, characterFromAppearance, type Appearance } from '../shared/appearance';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { MAX_PLAYERS, RaceEngine } from './raceEngine';
@@ -40,22 +41,20 @@ test('host credential protects start, abort, and reset from normal players', () 
   assert.equal(goodReset.snapshot?.status, 'lobby');
 });
 
-test('rejects 101st player gracefully and assigns unique character combos up to 100', () => {
+test('rejects 101st player and keeps 100 distinct identities sharing one default appearance', () => {
   const engine = new RaceEngine(() => 0.15);
   const { roomCode } = engine.createRoom({ roomCodeOverride: 'FULL' });
 
   const comboKeys = new Set<string>();
-  const first12Sprites = new Set<string>();
+  const playerIds = new Set<string>();
   for (let i = 0; i < MAX_PLAYERS; i++) {
     const res = engine.joinPlayer({ roomCode, nickname: `VĐV ${i + 1}` });
     assert.equal(res.ok, true);
     comboKeys.add(res.state!.player.character.comboKey);
-    if (i < 12) {
-      first12Sprites.add(res.state!.player.character.spriteId);
-    }
+    playerIds.add(res.playerId!);
   }
-  assert.equal(first12Sprites.size, 12);
-  assert.equal(comboKeys.size, MAX_PLAYERS);
+  assert.equal(playerIds.size, MAX_PLAYERS);
+  assert.equal(comboKeys.size, 1);
 
   const res101 = engine.joinPlayer({ roomCode, nickname: 'Người thứ 101' });
   assert.equal(res101.ok, false);
@@ -361,4 +360,56 @@ test('host can remove a player in lobby with valid hostSecret', () => {
   engine.startCountdown(roomCode, hostSecret);
   const midRace = engine.removePlayer(roomCode, hostSecret, p1.playerId!);
   assert.equal(midRace.ok, false);
+});
+
+
+test('lobby styling validates slots and credentials, preserves scoring and broadcasts canonical appearance', () => {
+  const engine = new RaceEngine();
+  const { roomCode, hostSecret } = engine.createRoom();
+  const alice = engine.joinPlayer({ roomCode, nickname: 'Alice' });
+  const bob = engine.joinPlayer({ roomCode, nickname: 'Bob' });
+  const appearance: Appearance = { kind: 'modular', bodyId: 'heart', colorId: 'mint', headId: 'lotus', neckId: 'scarf', heldId: 'fan' };
+  const payload = { roomCode, playerId: alice.playerId!, playerToken: alice.playerToken!, roundId: alice.state!.roundId, appearance };
+  const before = alice.state!.player;
+  assert.equal(engine.updateAppearance({ ...payload, playerToken: bob.playerToken! }).ok, false);
+  for (const invalid of [null, {}, { ...appearance, bodyId: '__proto__' }, { ...appearance, colorId: 'unknown' },
+    { ...appearance, headId: 'fan' }, { ...appearance, neckId: 'non-la' },
+    { ...appearance, heldId: 'scarf' }, { ...appearance, handId: 'rice', chestId: 'drum' }]) {
+    assert.equal(engine.updateAppearance({ ...payload, appearance: invalid }).ok, false);
+  }
+  const result = engine.updateAppearance(payload);
+  assert.equal(result.ok, true);
+  assert.deepEqual(result.state!.player.character.appearance, appearance);
+  assert.equal(result.state!.player.acceptedTaps, before.acceptedTaps);
+  assert.equal(result.state!.player.progress, before.progress);
+  assert.equal(result.state!.player.rank, before.rank);
+  assert.deepEqual(engine.getRoomSnapshot(roomCode)!.top10[0].character, characterFromAppearance(appearance));
+  assert.equal(engine.updateAppearance({ ...payload, playerId: bob.playerId!, playerToken: bob.playerToken! }).ok, true);
+  assert.deepEqual(engine.getPhoneState(roomCode, bob.playerId!)!.player.character.appearance, appearance);
+  engine.setPlayerConnection(roomCode, alice.playerId!, false);
+  const reconnect = engine.joinPlayer({ roomCode, nickname: 'Ignored', playerId: alice.playerId, playerToken: alice.playerToken, appearance: DEFAULT_APPEARANCE });
+  assert.deepEqual(reconnect.state!.player.character.appearance, appearance);
+  engine.startCountdown(roomCode, hostSecret);
+  assert.equal(engine.updateAppearance({ ...payload, appearance: DEFAULT_APPEARANCE }).ok, false);
+  engine.tickCountdown(roomCode); engine.tickCountdown(roomCode); engine.tickCountdown(roomCode);
+  assert.equal(engine.updateAppearance(payload).ok, false);
+  engine.abortRace(roomCode, hostSecret);
+  assert.equal(engine.updateAppearance(payload).ok, false);
+  engine.resetToLobby(roomCode, hostSecret);
+  assert.equal(engine.updateAppearance(payload).ok, false, 'stale round cannot change the next lobby');
+  assert.deepEqual(engine.getPhoneState(roomCode, alice.playerId!)!.player.character.appearance, appearance);
+});
+
+test('a customized appearance survives podium and complete skins replace modular layers', () => {
+  const engine = new RaceEngine();
+  const { roomCode, hostSecret } = engine.createRoom({ config: { targetTaps: 1, countdownSeconds: 1 } });
+  const appearance: Appearance = { kind: 'preset', presetId: 'candy-08' };
+  const joined = engine.joinPlayer({ roomCode, nickname: 'Racer', appearance });
+  assert.equal(joined.ok, true);
+  engine.startCountdown(roomCode, hostSecret); engine.tickCountdown(roomCode);
+  engine.processTapBatch({ roomCode, playerId: joined.playerId!, playerToken: joined.playerToken!, roundId: joined.state!.roundId, seq: 1, taps: 1 });
+  const snapshot = engine.getRoomSnapshot(roomCode)!;
+  assert.equal(snapshot.status, 'podium');
+  assert.deepEqual(snapshot.podium[0].character.appearance, appearance);
+  assert.ok(snapshot.podium[0].character.spriteUrl.endsWith('candy_08.webp'));
 });

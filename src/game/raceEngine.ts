@@ -1,3 +1,4 @@
+import { DEFAULT_APPEARANCE, characterFromAppearance, validateAppearance } from '../shared/appearance';
 import crypto from 'node:crypto';
 import {
   ALL_CHARACTER_COMBOS,
@@ -61,7 +62,6 @@ export interface InternalRoom {
   raceStartMs: number | null;
   raceEndMs: number | null;
   players: Map<string, InternalPlayer>;
-  usedComboKeys: Set<string>;
   finishOrder: string[]; // ordered list of playerIds who finished
   abortedReason?: string;
 }
@@ -124,7 +124,6 @@ export class RaceEngine {
       raceStartMs: null,
       raceEndMs: null,
       players: new Map(),
-      usedComboKeys: new Set(),
       finishOrder: [],
     };
 
@@ -155,14 +154,8 @@ export class RaceEngine {
     return room;
   }
 
-  private assignUniqueCharacter(room: InternalRoom): CottonCharacter {
-    let available = ALL_CHARACTER_COMBOS.filter(
-      (c) => !room.usedComboKeys.has(c.comboKey),
-    );
-    if (available.length === 0) {
-      room.usedComboKeys.clear();
-      available = ALL_CHARACTER_COMBOS;
-    }
+  private assignDemoCharacter(room: InternalRoom): CottonCharacter {
+    const available = ALL_CHARACTER_COMBOS.slice(0, 12);
 
     // Balance sprite assignment evenly so all 12 distinct character designs appear before any repeat
     const spriteCounts = new Map<string, number>();
@@ -182,7 +175,6 @@ export class RaceEngine {
     );
 
     const chosen = balancedPool[Math.floor(this.rng() * balancedPool.length)];
-    room.usedComboKeys.add(chosen.comboKey);
     const expr =
       EXPRESSION_LIST[Math.floor(this.rng() * EXPRESSION_LIST.length)];
     return createCharacterFromCombo(chosen, expr);
@@ -240,6 +232,7 @@ export class RaceEngine {
     nickname: string;
     playerId?: string;
     playerToken?: string;
+    appearance?: unknown;
     nowMs?: number;
   }): {
     ok: boolean;
@@ -299,7 +292,9 @@ export class RaceEngine {
     const playerId = this.generateId(10);
     const playerToken = this.generateId(16);
     const joinOrder = room.players.size;
-    const character = this.assignUniqueCharacter(room);
+    const appearance = validateAppearance(params.appearance === undefined ? DEFAULT_APPEARANCE : params.appearance);
+    if (!appearance) return { ok: false, error: 'Lựa chọn kẹo không hợp lệ / Invalid candy style.' };
+    const character = characterFromAppearance(appearance);
 
     const player: InternalPlayer = {
       id: playerId,
@@ -330,6 +325,23 @@ export class RaceEngine {
       reconnected: false,
       state: this.getPhoneState(room.roomCode, playerId, nowMs)!,
     };
+  }
+
+  public updateAppearance(params: {
+    roomCode: string; playerId: string; playerToken: string; roundId: string; appearance: unknown;
+  }): { ok: boolean; error?: string; state?: PhonePlayerState } {
+    const room = this.getRoom(params.roomCode);
+    const player = room?.players.get(params.playerId);
+    if (!room || !player || player.token !== params.playerToken || player.isBot) {
+      return { ok: false, error: 'Xác thực người chơi không hợp lệ / Invalid player.' };
+    }
+    if (room.status !== 'lobby' || room.roundId !== params.roundId) {
+      return { ok: false, error: 'Đã khóa tạo kẹo / Candy styling is locked.' };
+    }
+    const appearance = validateAppearance(params.appearance);
+    if (!appearance) return { ok: false, error: 'Lựa chọn kẹo không hợp lệ / Invalid candy style.' };
+    player.character = characterFromAppearance(appearance);
+    return { ok: true, state: this.getPhoneState(room.roomCode, player.id)! };
   }
 
   public setPlayerConnection(
@@ -365,7 +377,6 @@ export class RaceEngine {
       return { ok: false, error: 'Không tìm thấy người chơi này trong phòng.' };
     }
     room.players.delete(playerId);
-    room.usedComboKeys.delete(existing.character.comboKey);
     return { ok: true, snapshot: this.getRoomSnapshot(room.roomCode, nowMs)! };
   }
 
@@ -384,7 +395,6 @@ export class RaceEngine {
     }
     const clampedCount = Math.max(1, Math.min(MAX_PLAYERS, Math.round(count)));
     room.players.clear();
-    room.usedComboKeys.clear();
     room.finishOrder = [];
 
     const firstNames = [
@@ -407,7 +417,7 @@ export class RaceEngine {
         token: `bot_tok_${i + 1}`,
         nickname,
         shortName: formatShortNickname(nickname, 9),
-        character: this.assignUniqueCharacter(room),
+        character: this.assignDemoCharacter(room),
         acceptedTaps: 0,
         lastSeq: 0,
         recentTapTimestamps: [],

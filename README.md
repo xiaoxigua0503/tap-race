@@ -91,3 +91,68 @@ npm run loadtest
 ```
 
 **Lưu ý quan trọng về kiểm thử tải**: Lệnh `npm run loadtest` thực hiện kiểm thử giả lập (synthetic load test) bằng 100 kết nối Socket.IO đồng thời trên máy chủ để xác minh giới hạn 100 người chơi, từ chối người thứ 101, tốc độ xử lý gói chạm và cập nhật trạng thái. Kiểm thử giả lập trên localhost **không thay thế** việc kiểm thử thực tế với 100 điện thoại vật lý qua Wi-Fi/4G tại hội trường (nơi cần kiểm tra băng thông bộ phát Wi-Fi và độ ổn định sóng).
+
+## Player candy styling
+
+After joining with a nickname, phones open **Tạo kẹo của bạn / Style your candy**.
+A bare cream cloud is a valid default: press **Sẵn sàng / Ready** immediately, or
+choose a body, color, and accessories first. Reopen the editor from the lobby.
+Countdown closes the editor and the server rejects further styling changes.
+Unsaved preview choices are discarded when countdown starts. Styling does not
+control host start, taps, scoring, rank, or race speed.
+
+- **Modular inventory:** 6 bare bodies, 6 body colors, and 8 fitted accessories.
+  Hats and scarves use illustrated Canvas back/front layers; lotus, fan, rice,
+  and bronze badge retain their raster detail assets. Select one head item,
+  one neck item, and one hand **or** chest item; every slot supports None.
+- **Complete skins:** the original 12 baked sprites remain a separate category.
+  Their legacy 108 combo keys do not represent 108 different visuals. Palette,
+  expression, and accessory metadata never recolors or modifies these presets.
+  Expressions remain baked into artwork; there is no expression selector.
+- Bodies, tint masks, and accessories live in
+  [public/assets/customization](./public/assets/customization). The extraction tool
+  [scripts/extractCandyAssets.py](./scripts/extractCandyAssets.py) accepts the bare
+  body sheet and accessory sheet as arguments and requires Pillow. The third
+  attached sheet was used for bodies; the first was used for accessories.
+  It removes disconnected sheet noise, normalizes feet to `(128, 240)`, and
+  protects eye highlights, mouth, eyebrows and the gold stick when tinting.
+  Tinted bodies are generated once as static assets; accessories keep source colors.
+- [src/shared/appearance.ts](./src/shared/appearance.ts) defines the allowlist,
+  canonical appearance keys. [src/game/appearanceRig.ts](./src/game/appearanceRig.ts)
+  defines per-body fits, angles, grip poses, and cotton occlusion regions.
+  The server stores only validated IDs. Reconnects and new rounds retain the
+  saved appearance; multiple players can share a style.
+- [src/game/appearanceSprites.ts](./src/game/appearanceSprites.ts) caches up to
+  192 composed configurations. Phone previews, host portraits, leaderboard,
+  podium, and the shared race Canvas use the same composition. Accessories are
+  baked into a cached sprite before animation, so they share its foot pivot and
+  never require accessory compositing in the race frame loop.
+
+`npm test` covers allowlists, assets, slot conflicts, credentials, countdown locks,
+stale rounds, duplicate styles, reconnect, and podium preservation.
+`npm run loadtest` additionally saves 100 styles over Socket.IO, checks their
+projector snapshots and reconnects, verifies countdown locking, and runs the race
+through podium. Neither test requires Python; extraction is only needed when
+regenerating artwork.
+
+
+### Fitted accessories and visual review
+
+The renderer now assembles rear headwear/cloth, body, local contact shading,
+front headwear/cloth, held pieces, and sampled cotton hands/occlusion details.
+All layers are flattened into one cached sprite before idle or race animation.
+Fitting is authored for every body; raster details keep their aspect ratios.
+Old standalone hat/scarf stickers are removed from the modular asset inventory.
+
+See [the illustrated fitting report](./docs/CANDY_FITTING.md) for replacements,
+limitations, screenshots, and verification. In development, open
+`/scripts/visual-review.html` to inspect all 72 cases, or append `?single=1`
+to compare the initial cloud outfit standing, jumping, and running.
+
+With `npm run dev` running, use `npm run test:visual` to launch an isolated
+headless Chrome, capture the review sheets, and check visible options, face
+occlusion, sprite bounds, and cache reuse. Chrome must be installed; set
+`CHROME_BIN` if its executable is not `google-chrome`. `VISUAL_TEST_URL` can
+point to another development server. Chrome and its temporary profile are
+cleaned up even when an assertion fails. This review harness is not a player
+screen and is not included in the production build.

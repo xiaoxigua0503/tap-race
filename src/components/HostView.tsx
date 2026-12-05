@@ -1,3 +1,4 @@
+import { CandyPortrait } from './CandyPortrait';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import QRCode from 'qrcode';
 import { io, type Socket } from 'socket.io-client';
@@ -814,13 +815,7 @@ export function HostView({
                   className="flex items-center justify-between gap-2.5 rounded-2xl bg-white border border-[#EDE0C8] px-3 py-2.5"
                 >
                   <div className="flex items-center gap-2.5 min-w-0">
-                    <img
-                      src={p.character.spriteUrl}
-                      alt={p.character.displayLabel}
-                      width={38}
-                      height={38}
-                      className="w-9 h-9 object-contain shrink-0"
-                    />
+                    <CandyPortrait character={p.character} size={38} />
                     <div className="min-w-0">
                       <p
                         className="text-sm font-bold text-[#2A1810] truncate"

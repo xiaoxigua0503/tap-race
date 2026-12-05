@@ -256,8 +256,9 @@ export interface CharacterCombo {
 }
 
 /**
- * Generates 9 batches x 12 distinct sprites = 108 unique player character identities,
- * ensuring up to 100 players get unique character keys and balanced distribution across all 12 designs.
+ * Legacy inventory: 9 batches of the same 12 baked sprites (108 keys, 12 visuals).
+ * Palette/accessory/expression metadata does not modify these complete skins.
+ * Player identity is the player ID; appearances may be shared freely.
  */
 export function buildCharacterInventory(): CharacterCombo[] {
   const combos: CharacterCombo[] = [];
