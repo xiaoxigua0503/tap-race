@@ -1,0 +1,66 @@
+{
+  "scope": "Two actual headless Chrome clients, phone viewport and projector; ordered WebSocket TCP chunk delay with jitter, HTTP/static requests unthrottled. Local only; no physical phone.",
+  "results": [
+    {
+      "rttMs": 100,
+      "jitterEachLegMs": 8,
+      "tapToPhoneDomMs": [
+        199,
+        202,
+        188,
+        193,
+        185,
+        175,
+        182,
+        182
+      ],
+      "p50": 188,
+      "p95": 202,
+      "noOfflineReplay": true,
+      "freshTapAfterReconnect": 9,
+      "upgradedBrowserLinks": 2
+    },
+    {
+      "rttMs": 300,
+      "jitterEachLegMs": 24,
+      "tapToPhoneDomMs": [
+        398,
+        384,
+        388,
+        437,
+        441,
+        388,
+        384,
+        443
+      ],
+      "p50": 398,
+      "p95": 443,
+      "noOfflineReplay": true,
+      "freshTapAfterReconnect": 9,
+      "upgradedBrowserLinks": 2
+    },
+    {
+      "rttMs": 600,
+      "jitterEachLegMs": 48,
+      "tapToPhoneDomMs": [
+        752,
+        662,
+        729,
+        689,
+        731,
+        704,
+        663,
+        764
+      ],
+      "p50": 729,
+      "p95": 764,
+      "noOfflineReplay": true,
+      "freshTapAfterReconnect": 9,
+      "upgradedBrowserLinks": 2
+    }
+  ],
+  "crossRoomRejoin": true,
+  "hostDiagnostics": true,
+  "hundredPlayerLobby": true,
+  "runtimeErrors": []
+}

@@ -16,7 +16,7 @@ async function main() {
   let targetUrl = externalUrl || '';
 
   if (!targetUrl) {
-    serverHandle = await createGameServer();
+    serverHandle = await createGameServer({ serveAssets: false });
     await new Promise<void>((resolve) => {
       serverHandle!.server.listen(0, '127.0.0.1', () => resolve());
     });
@@ -48,7 +48,7 @@ async function main() {
   }>((resolve) => {
     hostSocket.emit(
       'host:create',
-      { isDemo: false, config: { targetTaps: 24, countdownSeconds: 1 } },
+      { protocolVersion:2, isDemo: false, config: { targetTaps: 24, countdownSeconds: 1 } },
       resolve,
     );
   });
@@ -59,6 +59,7 @@ async function main() {
 
   let hostSnapshotsReceived = 0;
   let podiumSnapshot: RoomSnapshot | null = null;
+  hostSocket.on('room:progress',()=>{hostSnapshotsReceived+=1;});
   hostSocket.on('room:snapshot', () => {
     hostSnapshotsReceived += 1;
   });
@@ -71,6 +72,7 @@ async function main() {
     socket: Socket;
     playerId: string;
     playerToken: string;
+    tapEpoch: string;
     roundId: string;
     seq: number;
     acceptedTaps: number;
@@ -99,11 +101,12 @@ async function main() {
         error?: string;
         playerId?: string;
         playerToken?: string;
+        tapEpoch?: string;
         state?: PhonePlayerState;
       }>((resolve) => {
         sock.emit(
           'player:join',
-          { roomCode, nickname: `Khach_${idx}` },
+          { roomCode, nickname: `Khach_${idx}`, protocolVersion:2 },
           resolve,
         );
       });
@@ -114,6 +117,7 @@ async function main() {
         socket: sock,
         playerId: joinRes.playerId!,
         playerToken: joinRes.playerToken!,
+        tapEpoch: joinRes.tapEpoch!,
         roundId: joinRes.state!.roundId,
         seq: 0,
         acceptedTaps: 0,
@@ -126,6 +130,7 @@ async function main() {
         rec.acceptedTaps = st.player.acceptedTaps;
         rec.finishedPlace = st.player.finishedPlace;
       });
+      sock.on('phone:progress', (st: import('../src/network/protocol').PhoneProgress)=>{rec.updatesReceived++;rec.acceptedTaps=st.player[1];rec.finishedPlace=st.player[3];});
       sock.on('room:snapshot', () => {
         rec.updatesReceived += 1;
       });
@@ -151,13 +156,13 @@ async function main() {
   }));
   const observer = io(targetUrl, { transports: ['websocket'], forceNew: true });
   await new Promise<void>(resolve => observer.once('connect', resolve));
-  const watching = await new Promise<{ ok: boolean; snapshot: RoomSnapshot }>(resolve => observer.emit('projector:watch', { roomCode }, resolve));
+  const watching = await new Promise<{ ok: boolean; snapshot: RoomSnapshot }>(resolve => observer.emit('projector:watch', { roomCode, protocolVersion:2 }, resolve));
   assert.equal(watching.ok, true);
   for (const player of watching.snapshot.players) assert.deepEqual(player.character.appearance, appearances.get(player.id));
   const first = clients[0];
-  const rejoined = await new Promise<{ ok: boolean; state: PhonePlayerState }>(resolve => first.socket.emit('player:join',
-    { roomCode, nickname: 'Ignored', playerId: first.playerId, playerToken: first.playerToken }, resolve));
-  assert.equal(rejoined.ok, true);
+  const rejoined = await new Promise<{ ok: boolean; state: PhonePlayerState; tapEpoch:string; nextTapSeq:number }>(resolve => first.socket.emit('player:join',
+    { roomCode, nickname: 'Ignored', playerId: first.playerId, playerToken: first.playerToken, protocolVersion:2 }, resolve));
+  assert.equal(rejoined.ok, true);first.tapEpoch=rejoined.tapEpoch;first.seq=rejoined.nextTapSeq-1;
   assert.deepEqual(rejoined.state.player.character.appearance, appearances.get(first.playerId));
   console.log('[LoadTest] 100 styles saved, shared with projector, and retained on reconnect');
 
@@ -199,6 +204,7 @@ async function main() {
           roomCode,
           playerId: c.playerId,
           playerToken: c.playerToken,
+          tapEpoch: c.tapEpoch,
           roundId: c.roundId,
           seq: c.seq,
           taps,

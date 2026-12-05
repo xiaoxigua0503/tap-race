@@ -1,7 +1,8 @@
+import { createGameSocket, attachRoomFeed } from '../network/socketClient';
 import { CandyPortrait } from './CandyPortrait';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import QRCode from 'qrcode';
-import { io, type Socket } from 'socket.io-client';
+import { type Socket } from 'socket.io-client';
 import {
   ArrowLeft,
   Maximize2,
@@ -95,15 +96,13 @@ export function ProjectorStage({
   useEffect(() => {
     if (!isStandaloneWatcher || !watchRoomCode) return;
 
-    const sock: Socket = io({
-      transports: ['websocket', 'polling'],
-      reconnection: true,
-    });
+    const sock: Socket = createGameSocket();
+    const feed=attachRoomFeed(sock,setWatchedSnapshot);
 
     sock.on('connect', () => {
       sock.emit(
         'projector:watch',
-        { roomCode: watchRoomCode },
+        { roomCode: watchRoomCode, protocolVersion:2 },
         (res: { ok: boolean; error?: string; snapshot?: RoomSnapshot }) => {
           if (!res?.ok || !res.snapshot) {
             setWatchError(
@@ -112,14 +111,11 @@ export function ProjectorStage({
             return;
           }
           setWatchError('');
-          setWatchedSnapshot(res.snapshot);
+          feed.seed(res.snapshot);
         },
       );
     });
 
-    sock.on('room:snapshot', (snap: RoomSnapshot) => {
-      setWatchedSnapshot(snap);
-    });
 
     sock.on('room:go', () => {
       setShowGoFlash(true);
@@ -135,17 +131,18 @@ export function ProjectorStage({
     });
 
     sock.on('room:podium', (snap: RoomSnapshot) => {
-      setWatchedSnapshot(snap);
+
       soundEngine.playPodiumCelebration();
     });
 
     sock.on('room:aborted', (snap: RoomSnapshot) => {
-      setWatchedSnapshot(snap);
+
       soundEngine.stopMusic();
     });
 
     return () => {
       soundEngine.stopMusic();
+      feed.dispose();
       sock.disconnect();
     };
   }, [isStandaloneWatcher, watchRoomCode]);

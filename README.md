@@ -72,7 +72,7 @@ npm start
 ## 5. Luật đua, chống gian lận & Lưu trữ
 
 - **Quy tắc về đích đồng thời trong cùng gói chạm (`batch`)**: Khi nhiều người chơi cùng vượt mốc `targetTaps` trong một gói hoặc một nhịp xử lý trên máy chủ, thứ tự về đích được phân định tất định theo:
-  1. Tỷ lệ bước còn thiếu `neededFraction = (targetTaps - prevTaps) / acceptedDelta` nhỏ hơn (tức đã chạm vạch sớm hơn trong cửa sổ batch 130ms).
+  1. Tỷ lệ bước còn thiếu `neededFraction = (targetTaps - prevTaps) / acceptedDelta` nhỏ hơn (tức đã chạm vạch sớm hơn trong cửa sổ batch 40ms).
   2. Thời điểm máy chủ nhận gói tin (`receivedAtMs`) sớm hơn.
   3. Thứ tự vào phòng (`joinOrder`) nhỏ hơn.
 - **Giới hạn tốc độ chạm & chống lặp**: Mỗi gói `player:tapBatch` mang `roundId` và `seq` tăng dần. Máy chủ loại bỏ gói trùng lặp, loại bỏ gói từ lượt đua cũ, bỏ qua chạm trước khi `XUẤT PHÁT` hoặc sau khi đã về đích, và giới hạn nhịp tối đa (`maxTapsPerSecond = 16`, `maxBurstTaps = 6`).
@@ -156,3 +156,20 @@ occlusion, sprite bounds, and cache reuse. Chrome must be installed; set
 point to another development server. Chrome and its temporary profile are
 cleaned up even when an assertion fails. This review harness is not a player
 screen and is not included in the production build.
+
+## 7. Chẩn đoán độ trễ multiplayer
+
+Bàn MC có mục **Chẩn đoán kết nối**, không xuất hiện trên projector hoặc điện thoại production. Dev phone bật bằng `?netDebug=1`. RTT dùng application ping/ack trên cùng đồng hồ client; timestamp server và sequence dùng nhận diện trạng thái, không đo one-way bằng hai đồng hồ.
+
+Đọc [báo cáo đo và giới hạn](docs/MULTIPLAYER_LATENCY.md). Lệnh tái lập:
+
+```bash
+npm run latency:lab
+npm run build
+npm run latency:browser
+npm run net:probe -- https://taprace.34.143.202.145.sslip.io
+```
+
+Browser test cần Google Chrome (`google-chrome`) và chạy hai trang Chrome qua proxy WebSocket cục bộ có RTT/jitter; không giả định CDP HTTP throttling có tác dụng với WebSocket. Lab JSON đo cùng một đồng hồ tiến trình, tính tổng payload JSON được các client nhận, chưa tính TLS/framing/compression.
+
+Khi cập nhật VM, phát hành đồng thời client và server protocol v2 rồi tải lại các trang. Client cũ thiếu connection epoch sẽ không gửi tap hợp lệ tới server mới. Server dùng RAM nên restart sẽ xóa phòng đang mở; cập nhật giữa các lượt chơi. Ví dụ Caddy hiện có hỗ trợ WebSocket upgrade; không cần ép websocket-only. Kiểm tra cấu hình thực tế bằng `caddy validate --config /etc/caddy/Caddyfile` trước khi reload nếu chỉnh proxy.

@@ -561,7 +561,7 @@ export class RaceEngine {
       };
     }
 
-    const currentRank = this.computePlayerRank(room, player.id);
+    const currentRank = () => this.computePlayerRank(room, player.id);
 
     // Reject stale round packets safely
     if (payload.roundId !== room.roundId) {
@@ -575,7 +575,7 @@ export class RaceEngine {
           acceptedDelta: 0,
           droppedByRateLimit: 0,
           progress: this.computeProgress(room, player),
-          rank: currentRank,
+          rank: currentRank(),
           finishedPlace: player.finishedPlace,
           finishTimeMs: player.finishTimeMs,
           status: room.status,
@@ -600,7 +600,7 @@ export class RaceEngine {
           acceptedDelta: 0,
           droppedByRateLimit: 0,
           progress: this.computeProgress(room, player),
-          rank: currentRank,
+          rank: currentRank(),
           finishedPlace: player.finishedPlace,
           finishTimeMs: player.finishTimeMs,
           status: room.status,
@@ -621,7 +621,7 @@ export class RaceEngine {
           acceptedDelta: 0,
           droppedByRateLimit: 0,
           progress: 1,
-          rank: currentRank,
+          rank: currentRank(),
           finishedPlace: player.finishedPlace,
           finishTimeMs: player.finishTimeMs,
           status: room.status,
@@ -643,7 +643,7 @@ export class RaceEngine {
           acceptedDelta: 0,
           droppedByRateLimit: 0,
           progress: this.computeProgress(room, player),
-          rank: currentRank,
+          rank: currentRank(),
           finishedPlace: player.finishedPlace,
           finishTimeMs: player.finishTimeMs,
           status: room.status,
@@ -670,7 +670,7 @@ export class RaceEngine {
           acceptedDelta: 0,
           droppedByRateLimit: 0,
           progress: this.computeProgress(room, player),
-          rank: currentRank,
+          rank: currentRank(),
           finishedPlace: player.finishedPlace,
           finishTimeMs: player.finishTimeMs,
           status: room.status,

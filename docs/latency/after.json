@@ -1,0 +1,165 @@
+{
+  "version": "after",
+  "scope": "localhost Node clients; FIFO application-delivery simulation, not real phones/kernel netem/production",
+  "results": [
+    {
+      "scenario": "ordered synthetic delivery",
+      "rttMs": 0,
+      "jitterEachLegMs": 0,
+      "taps": 34,
+      "phone": {
+        "n": 34,
+        "p50": 25.6,
+        "p95": 41.2,
+        "max": 44.2
+      },
+      "projector": {
+        "n": 34,
+        "p50": 77,
+        "p95": 111.2,
+        "max": 113
+      },
+      "phoneFirstHalf": {
+        "n": 17,
+        "p50": 21.9,
+        "p95": 44.2,
+        "max": 44.2
+      },
+      "phoneSecondHalf": {
+        "n": 17,
+        "p50": 28.3,
+        "p95": 40.5,
+        "max": 40.5
+      },
+      "serverProcess": {
+        "n": 34,
+        "p50": 0.1,
+        "p95": 0.3,
+        "max": 0.5
+      }
+    },
+    {
+      "scenario": "ordered synthetic delivery",
+      "rttMs": 100,
+      "jitterEachLegMs": 8,
+      "taps": 34,
+      "phone": {
+        "n": 34,
+        "p50": 122.9,
+        "p95": 139.2,
+        "max": 142.9
+      },
+      "projector": {
+        "n": 34,
+        "p50": 166.8,
+        "p95": 194.5,
+        "max": 198.5
+      },
+      "phoneFirstHalf": {
+        "n": 17,
+        "p50": 116.6,
+        "p95": 142.9,
+        "max": 142.9
+      },
+      "phoneSecondHalf": {
+        "n": 17,
+        "p50": 127.4,
+        "p95": 139.2,
+        "max": 139.2
+      },
+      "serverProcess": {
+        "n": 34,
+        "p50": 0.1,
+        "p95": 0.2,
+        "max": 0.2
+      }
+    },
+    {
+      "scenario": "ordered synthetic delivery",
+      "rttMs": 300,
+      "jitterEachLegMs": 24,
+      "taps": 34,
+      "phone": {
+        "n": 34,
+        "p50": 320.6,
+        "p95": 349.8,
+        "max": 350.9
+      },
+      "projector": {
+        "n": 34,
+        "p50": 358.7,
+        "p95": 418.9,
+        "max": 430.6
+      },
+      "phoneFirstHalf": {
+        "n": 17,
+        "p50": 319.4,
+        "p95": 350.9,
+        "max": 350.9
+      },
+      "phoneSecondHalf": {
+        "n": 17,
+        "p50": 320.6,
+        "p95": 349.8,
+        "max": 349.8
+      },
+      "serverProcess": {
+        "n": 34,
+        "p50": 0.1,
+        "p95": 0.2,
+        "max": 0.2
+      }
+    },
+    {
+      "scenario": "ordered synthetic delivery",
+      "rttMs": 600,
+      "jitterEachLegMs": 48,
+      "taps": 34,
+      "phone": {
+        "n": 34,
+        "p50": 624.1,
+        "p95": 670.7,
+        "max": 671.6
+      },
+      "projector": {
+        "n": 34,
+        "p50": 656.3,
+        "p95": 752.1,
+        "max": 775.4
+      },
+      "phoneFirstHalf": {
+        "n": 17,
+        "p50": 620.8,
+        "p95": 671.6,
+        "max": 671.6
+      },
+      "phoneSecondHalf": {
+        "n": 17,
+        "p50": 624.1,
+        "p95": 666.4,
+        "max": 666.4
+      },
+      "serverProcess": {
+        "n": 34,
+        "p50": 0.1,
+        "p95": 0.1,
+        "max": 0.1
+      }
+    },
+    {
+      "scenario": "100 actual Socket.IO clients, localhost",
+      "seconds": 6,
+      "jsonBytesPerSecond": 457947,
+      "messagesPerSecond": 1274.4,
+      "projectorMeanFrameBytes": 4772,
+      "projectorHz": 12.3,
+      "eventBytes": {
+        "phone:state": 95562,
+        "room:progress": 706278,
+        "phone:progress": 1946322,
+        "room:snapshot": 66755
+      },
+      "sharedProcessEventLoopP95Ms": 20.53
+    }
+  ]
+}

@@ -1,3 +1,4 @@
+import type { StateStamp } from '../network/protocol';
 import type { Appearance } from './appearance';
 export type RoomStatus = 'lobby' | 'countdown' | 'racing' | 'podium' | 'aborted';
 
@@ -83,7 +84,7 @@ export interface PublicPlayer {
   rank: number;
 }
 
-export interface RoomSnapshot {
+export interface RoomSnapshot extends StateStamp {
   roomCode: string;
   roundId: string;
   status: RoomStatus;
@@ -100,7 +101,7 @@ export interface RoomSnapshot {
   abortedReason?: string;
 }
 
-export interface PhonePlayerState {
+export interface PhonePlayerState extends StateStamp {
   roomCode: string;
   roundId: string;
   status: RoomStatus;
@@ -114,6 +115,7 @@ export interface PhonePlayerState {
 }
 
 export interface TapBatchPayload {
+  tapEpoch?: string;
   roomCode: string;
   playerId: string;
   playerToken: string;
@@ -122,7 +124,10 @@ export interface TapBatchPayload {
   taps: number;
 }
 
-export interface TapBatchAck {
+export interface TapBatchAck extends StateStamp {
+  roomCode?: string;
+  serverReceivedAtMs?: number;
+  serverProcessingMs?: number;
   ok: boolean;
   reason?: string;
   roundId: string;

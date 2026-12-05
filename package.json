@@ -10,9 +10,12 @@
     "preview": "vite preview",
     "clean": "rm -rf dist server.js",
     "lint": "tsc --noEmit",
-    "test": "tsx --test src/game/raceEngine.test.ts src/game/candyIdleMotion.test.ts src/shared/publicUrl.test.ts src/shared/appearance.test.ts",
+    "test": "tsx --test src/game/raceEngine.test.ts src/game/candyIdleMotion.test.ts src/shared/publicUrl.test.ts src/shared/appearance.test.ts src/network/network.test.ts",
+    "latency:lab": "NODE_ENV=production tsx scripts/latencyLab.ts",
+    "net:probe": "tsx scripts/probeNetwork.ts",
     "test:visual": "node scripts/checkCandyFitting.mjs",
-    "loadtest": "tsx scripts/loadTest100.ts"
+    "loadtest": "tsx scripts/loadTest100.ts",
+    "latency:browser": "NODE_ENV=production tsx scripts/latencyBrowser.mjs"
   },
   "dependencies": {
     "@fontsource/be-vietnam-pro": "^5.3.0",

@@ -1,7 +1,9 @@
-import { CandyPortrait } from './CandyPortrait';
+import { NetworkDiagnostics } from './NetworkDiagnostics';
+import { HostPlayerRow } from './HostPlayerRow';
+import { createGameSocket, attachRoomFeed, markRendered } from '../network/socketClient';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import QRCode from 'qrcode';
-import { io, type Socket } from 'socket.io-client';
+import { type Socket } from 'socket.io-client';
 import {
   ArrowLeft,
   Check,
@@ -14,7 +16,6 @@ import {
   RotateCcw,
   Sparkles,
   Square,
-  Trash2,
   Users,
   Volume2,
   VolumeX,
@@ -51,6 +52,8 @@ export function HostView({
   autostart = false,
   onExitToHome,
 }: HostViewProps) {
+  const feedRef=useRef<ReturnType<typeof attachRoomFeed> | null>(null);
+  const acceptSnapshot=useCallback((s:RoomSnapshot)=>feedRef.current?.seed(s),[]);
   const socketRef = useRef<Socket | null>(null);
   const hostRootRef = useRef<HTMLDivElement | null>(null);
   const autoStartedRef = useRef<boolean>(false);
@@ -144,7 +147,7 @@ export function HostView({
       setErrorMsg('');
       sock.emit(
         'host:create',
-        opts,
+        {...opts,protocolVersion:2},
         (res: {
           ok: boolean;
           error?: string;
@@ -161,7 +164,7 @@ export function HostView({
             hostSecret: res.hostSecret,
           };
           setSession(nextSession);
-          setSnapshot(res.snapshot);
+          acceptSnapshot(res.snapshot);
           if (!opts.isDemo) {
             try {
               sessionStorage.setItem(HOST_SESSION_KEY, JSON.stringify(nextSession));
@@ -175,10 +178,8 @@ export function HostView({
 
   // Connect Socket.IO and recover active room or initialize new room
   useEffect(() => {
-    const sock = io({
-      transports: ['websocket', 'polling'],
-      reconnection: true,
-    });
+    const sock = createGameSocket();
+    const feed=attachRoomFeed(sock,setSnapshot);feedRef.current=feed;
     socketRef.current = sock;
 
     sock.on('connect', () => {
@@ -186,7 +187,7 @@ export function HostView({
         const count = initialDemoCount || 30;
         sock.emit(
           'host:create',
-          { isDemo: true, demoCount: count },
+          { isDemo: true, demoCount: count, protocolVersion:2 },
           (res: {
             ok: boolean;
             roomCode?: string;
@@ -196,7 +197,7 @@ export function HostView({
             if (res?.ok && res.roomCode && res.hostSecret && res.snapshot) {
               const nextSess = { roomCode: res.roomCode, hostSecret: res.hostSecret };
               setSession(nextSess);
-              setSnapshot(res.snapshot);
+              acceptSnapshot(res.snapshot);
               if (autostart && !autoStartedRef.current) {
                 autoStartedRef.current = true;
                 sock.emit('host:start', nextSess);
@@ -216,11 +217,11 @@ export function HostView({
       if (saved?.roomCode && saved?.hostSecret) {
         sock.emit(
           'host:reconnect',
-          saved,
+          {...saved,protocolVersion:2},
           (res: { ok: boolean; snapshot?: RoomSnapshot }) => {
             if (res?.ok && res.snapshot) {
               setSession(saved);
-              setSnapshot(res.snapshot);
+              acceptSnapshot(res.snapshot);
             } else {
               try {
                 sessionStorage.removeItem(HOST_SESSION_KEY);
@@ -234,9 +235,6 @@ export function HostView({
       }
     });
 
-    sock.on('room:snapshot', (snap: RoomSnapshot) => {
-      setSnapshot(snap);
-    });
 
     sock.on('room:go', () => {
       soundEngine.playGo();
@@ -249,18 +247,17 @@ export function HostView({
       }
     });
 
-    sock.on('room:podium', (snap: RoomSnapshot) => {
-      setSnapshot(snap);
+    sock.on('room:podium', (_snap: RoomSnapshot) => {
       soundEngine.playPodiumCelebration();
     });
 
-    sock.on('room:aborted', (snap: RoomSnapshot) => {
-      setSnapshot(snap);
+    sock.on('room:aborted', (_snap: RoomSnapshot) => {
       soundEngine.stopMusic();
     });
 
     return () => {
       soundEngine.stopMusic();
+      feed.dispose();feedRef.current=null;
       sock.disconnect();
       socketRef.current = null;
     };
@@ -326,7 +323,7 @@ export function HostView({
         if (!res?.ok) {
           setErrorMsg(res?.error || 'Không thể bắt đầu cuộc đua.');
         } else if (res.snapshot) {
-          setSnapshot(res.snapshot);
+          acceptSnapshot(res.snapshot);
         }
       },
     );
@@ -342,7 +339,7 @@ export function HostView({
         if (!res?.ok) {
           setErrorMsg(res?.error || 'Không thể dừng cuộc đua.');
         } else if (res.snapshot) {
-          setSnapshot(res.snapshot);
+          acceptSnapshot(res.snapshot);
         }
       },
     );
@@ -357,7 +354,7 @@ export function HostView({
       session,
       (res: { ok: boolean; error?: string; snapshot?: RoomSnapshot }) => {
         if (res?.ok && res.snapshot) {
-          setSnapshot(res.snapshot);
+          acceptSnapshot(res.snapshot);
         }
       },
     );
@@ -371,7 +368,7 @@ export function HostView({
     });
   };
 
-  const handleRemovePlayer = (playerId: string) => {
+  const handleRemovePlayer = useCallback((playerId: string) => {
     if (!socketRef.current || !session) return;
     socketRef.current.emit(
       'host:removePlayer',
@@ -380,11 +377,11 @@ export function HostView({
         if (!res?.ok) {
           setErrorMsg(res?.error || 'Không thể xóa người chơi.');
         } else if (res.snapshot) {
-          setSnapshot(res.snapshot);
+          acceptSnapshot(res.snapshot);
         }
       },
     );
-  };
+  },[session,acceptSnapshot]);
 
   const handleLaunchDemo = (demoCount: number) => {
     setStagePreview(true);
@@ -411,6 +408,8 @@ export function HostView({
       window.setTimeout(() => setCopiedLink(false), 1800);
     });
   };
+
+  useEffect(()=>{if(!snapshot)return;const id=requestAnimationFrame(()=>markRendered(snapshot));return()=>cancelAnimationFrame(id);},[snapshot]);
 
   if (!snapshot) {
     return (
@@ -533,6 +532,7 @@ export function HostView({
       </header>
 
       {/* Main 2-Column MC Workspace */}
+      <NetworkDiagnostics socket={socketRef.current} host={session ?? undefined}/>
       <main className="flex-1 max-w-7xl w-full mx-auto px-5 sm:px-8 py-6 grid grid-cols-1 lg:grid-cols-12 gap-6 items-stretch">
         {/* Left Column: Room Code, Projector Link, Race Controls, Diagnostics */}
         <section className="lg:col-span-5 flex flex-col justify-between gap-5 rounded-3xl bg-[#FFF9EE] border border-[#E6D4B6] p-5 sm:p-6 shadow-sm">
@@ -809,45 +809,7 @@ export function HostView({
               className="mt-4 grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-2.5 max-h-[540px] overflow-y-auto pr-1"
               data-testid="mc-player-list"
             >
-              {snapshot.players.map((p) => (
-                <div
-                  key={p.id}
-                  className="flex items-center justify-between gap-2.5 rounded-2xl bg-white border border-[#EDE0C8] px-3 py-2.5"
-                >
-                  <div className="flex items-center gap-2.5 min-w-0">
-                    <CandyPortrait character={p.character} size={38} />
-                    <div className="min-w-0">
-                      <p
-                        className="text-sm font-bold text-[#2A1810] truncate"
-                        title={p.nickname}
-                      >
-                        {p.nickname}
-                      </p>
-                      <p className="text-[11px] font-semibold text-[#6E4F40] truncate">
-                        {isLobby
-                          ? p.connected || p.isBot
-                            ? 'Sẵn sàng'
-                            : 'Mất kết nối'
-                          : p.finishedPlace !== null
-                            ? `Về đích · Hạng ${p.finishedPlace}`
-                            : `#${p.rank} · ${Math.round(p.progress * 100)}%`}
-                      </p>
-                    </div>
-                  </div>
-
-                  {isLobby && !p.isBot && (
-                    <button
-                      type="button"
-                      onClick={() => handleRemovePlayer(p.id)}
-                      className="rounded-lg p-1.5 text-[#8A6D5B] hover:text-[#E0483E] hover:bg-[#FFF1EE] transition-colors cursor-pointer shrink-0"
-                      aria-label={`Mời ${p.nickname} rời phòng`}
-                      title="Mời rời phòng"
-                    >
-                      <Trash2 className="w-4 h-4" />
-                    </button>
-                  )}
-                </div>
-              ))}
+              {snapshot.players.map(p=><HostPlayerRow key={p.id} player={p} isLobby={isLobby} onRemove={handleRemovePlayer}/>)}
             </div>
           )}
         </section>

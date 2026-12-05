@@ -1,3 +1,7 @@
+import { randomUUID } from 'node:crypto';
+import { monitorEventLoopDelay, performance } from 'node:perf_hooks';
+import { motionTuple, type StateStamp } from './src/network/protocol';
+import type { RoomSnapshot } from './src/shared/types';
 import 'dotenv/config';
 import express from 'express';
 import http from 'node:http';
@@ -15,7 +19,7 @@ const PORT = Number(process.env.PORT) || 3000;
 const PUBLIC_URL = (process.env.PUBLIC_URL || '').replace(/\/+$/, '');
 const IS_PROD = process.env.NODE_ENV === 'production';
 
-export async function createGameServer() {
+export async function createGameServer({ serveAssets = true }: { serveAssets?: boolean } = {}) {
   const app = express();
   app.set('trust proxy', 1);
   app.use(express.json({ limit: '64kb' }));
@@ -30,11 +34,44 @@ export async function createGameServer() {
   });
 
   const engine = new RaceEngine();
+  const instanceId = randomUUID();
+  const sequences = new Map<string, number>();
+  const tapEpochs = new Map<string, string>();
+  const dirtyRooms = new Set<string>();
+  const loopDelay = monitorEventLoopDelay({ resolution: 20 }); loopDelay.enable();
+  const metrics = new Map<string, { fullFrames: number; progressFrames: number; jsonBytes: number; buildMs: number; publishMs: number }>();
+  let viteCleanup: (() => Promise<void>) | undefined;
+  const stamp = (code: string): StateStamp => {
+    const seq = (sequences.get(code) ?? 0) + 1; sequences.set(code, seq);
+    return { streamId: `${instanceId}:${code}`, snapshotSeq: seq, serverTimeMs: Date.now() };
+  };
+  function currentSnapshot(code: string, now=Date.now()): RoomSnapshot | null {
+    const started=performance.now(), snapshot=engine.getRoomSnapshot(code,now);
+    if(!snapshot)return null;
+    const stats=metrics.get(code) ?? {fullFrames:0,progressFrames:0,jsonBytes:0,buildMs:0,publishMs:0};
+    stats.buildMs=performance.now()-started;metrics.set(code,stats);
+    return {...snapshot,...stamp(code)};
+  }
+  function withSnapshot<T extends { ok?: boolean; snapshot?: RoomSnapshot }>(result:T):T {
+    return result.snapshot ? {...result,snapshot:currentSnapshot(result.snapshot.roomCode)!} : result;
+  }
+  function subscribe(socket: import('socket.io').Socket, code:string, role:string, version=0) {
+    if(socket.data.roomCode && socket.data.roomCode!==code) {
+      for(const group of ['room','host','spectators','legacy'])socket.leave(`${group}:${socket.data.roomCode}`);
+    }
+    socket.leave(`spectators:${code}`);socket.leave(`legacy:${code}`);
+    if(role!=='host')socket.leave(`host:${code}`);
+    socket.join(`room:${code}`);
+    if(version>=2 && role!=='player')socket.join(`spectators:${code}`);
+    else if(version<2)socket.join(`legacy:${code}`);
+    socket.data={role,roomCode:code,protocolVersion:version};
+  }
 
   // Active timers per room
   const countdownTimers = new Map<string, NodeJS.Timeout>();
   const raceLoopTimers = new Map<string, NodeJS.Timeout>();
   const lastBroadcastAt = new Map<string, number>();
+  const deferredFullBroadcasts = new Map<string, NodeJS.Timeout>();
 
   function clearRoomTimers(roomCode: string) {
     const cd = countdownTimers.get(roomCode);
@@ -49,32 +86,55 @@ export async function createGameServer() {
     }
   }
 
-  function broadcastRoomSnapshot(roomCode: string, force = false) {
-    const now = Date.now();
-    const prev = lastBroadcastAt.get(roomCode) ?? 0;
-    if (!force && now - prev < 55) return;
-    lastBroadcastAt.set(roomCode, now);
-
-    const snapshot = engine.getRoomSnapshot(roomCode, now);
-    if (!snapshot) return;
-    io.to(`room:${roomCode}`).emit('room:snapshot', snapshot);
+  function personalState(snapshot: RoomSnapshot, player: RoomSnapshot['players'][number]) {
+    const {roomCode,roundId,status,isDemo,countdownRemaining,elapsedMs,config,podium,streamId,snapshotSeq,serverTimeMs}=snapshot;
+    return {roomCode,roundId,status,isDemo,countdownRemaining,elapsedMs,config,podium,streamId,snapshotSeq,serverTimeMs,player,totalPlayers:snapshot.playerCount};
   }
-
-  function sendPersonalStates(roomCode: string) {
-    const room = engine.getRoom(roomCode);
-    if (!room) return;
-    const sockets = io.sockets.adapter.rooms.get(`room:${roomCode}`);
-    if (!sockets) return;
-    const now = Date.now();
-    for (const socketId of sockets) {
-      const sock = io.sockets.sockets.get(socketId);
-      if (sock?.data?.role === 'player' && sock.data.playerId) {
-        const state = engine.getPhoneState(roomCode, sock.data.playerId, now);
-        if (state) {
-          sock.emit('phone:state', state);
-        }
-      }
+  function sendPersonalStates(code:string, supplied?:RoomSnapshot) {
+    const snapshot=supplied ?? currentSnapshot(code);if(!snapshot)return;
+    const byId=new Map(snapshot.players.map(p=>[p.id,p]));
+    for(const sid of io.sockets.adapter.rooms.get(`room:${code}`) ?? []) {
+      const sock=io.sockets.sockets.get(sid), player=byId.get(sock?.data.playerId);
+      if(sock?.data.role==='player' && player)sock.emit('phone:state',personalState(snapshot,player));
     }
+  }
+  function broadcastRoomSnapshot(code:string, force=false) {
+    const now=Date.now();
+    const remaining=80-(now-(lastBroadcastAt.get(code)??0));
+    if(!force && remaining>0){
+      // Lobby has no race loop: coalesce rapid connection changes, never lose the final state.
+      if(!deferredFullBroadcasts.has(code))deferredFullBroadcasts.set(code,setTimeout(()=>{
+        deferredFullBroadcasts.delete(code);broadcastRoomSnapshot(code,true);
+      },remaining));
+      return;
+    }
+    const deferred=deferredFullBroadcasts.get(code);
+    if(deferred){clearTimeout(deferred);deferredFullBroadcasts.delete(code);}
+    const snapshot=currentSnapshot(code,now);if(!snapshot)return;
+    lastBroadcastAt.set(code,now);dirtyRooms.delete(code);
+    io.to(`spectators:${code}`).to(`legacy:${code}`).emit('room:snapshot',snapshot);
+    sendPersonalStates(code,snapshot);
+    const stats=metrics.get(code)!;stats.fullFrames++;stats.jsonBytes+=Buffer.byteLength(JSON.stringify(snapshot));
+  }
+  function publishRaceProgress(code:string) {
+    const now=Date.now();
+    if(!dirtyRooms.has(code) && now-(lastBroadcastAt.get(code)??0)<500)return;
+    const started=performance.now(),snapshot=currentSnapshot(code,now);if(!snapshot)return;
+    lastBroadcastAt.set(code,now);dirtyRooms.delete(code);
+    const {roomCode,roundId,status,elapsedMs,countdownRemaining,streamId,snapshotSeq,serverTimeMs}=snapshot;
+    const common={roomCode,roundId,status,elapsedMs,countdownRemaining,streamId,snapshotSeq,serverTimeMs};
+    const progress={...common,players:snapshot.players.map(motionTuple)};
+    // Each update is self-contained: a slow connection can drop intermediate frames.
+    io.to(`spectators:${code}`).volatile.emit('room:progress',progress);
+    io.to(`legacy:${code}`).volatile.emit('room:snapshot',snapshot);
+    const byId=new Map(snapshot.players.map(p=>[p.id,p]));
+    for(const sid of io.sockets.adapter.rooms.get(`room:${code}`) ?? []) {
+      const sock=io.sockets.sockets.get(sid),player=byId.get(sock?.data.playerId);
+      if(sock?.data.role!=='player' || !player)continue;
+      if(sock.data.protocolVersion>=2)sock.volatile.emit('phone:progress',{...common,player:motionTuple(player)});
+      else sock.volatile.emit('phone:state',personalState(snapshot,player));
+    }
+    const stats=metrics.get(code)!;stats.progressFrames++;stats.jsonBytes+=Buffer.byteLength(JSON.stringify(progress));stats.publishMs=performance.now()-started;
   }
 
   function startRaceLoop(roomCode: string) {
@@ -95,6 +155,7 @@ export async function createGameServer() {
 
       if (room.isDemo) {
         const stepRes = engine.stepDemoBots(roomCode, dtMs, now);
+        dirtyRooms.add(roomCode);
         if (stepRes.newlyFinished.length > 0) {
           io.to(`room:${roomCode}`).emit('room:finisher', {
             finishers: stepRes.newlyFinished,
@@ -103,25 +164,23 @@ export async function createGameServer() {
         if (stepRes.raceCompleted) {
           clearRoomTimers(roomCode);
           broadcastRoomSnapshot(roomCode, true);
-          const snap = engine.getRoomSnapshot(roomCode, now);
+          const snap = currentSnapshot(roomCode, now);
           if (snap) {
             io.to(`room:${roomCode}`).emit('room:podium', snap);
           }
-          sendPersonalStates(roomCode);
           return;
         }
       }
 
-      broadcastRoomSnapshot(roomCode, true);
-      sendPersonalStates(roomCode);
-    }, 100);
+      publishRaceProgress(roomCode);
+    }, 80);
 
     raceLoopTimers.set(roomCode, interval);
   }
 
   // REST API endpoints
   app.get('/api/health', (_req, res) => {
-    res.json({ ok: true, persistence: 'in-memory' });
+    res.json({ ok: true, persistence: 'in-memory', protocolVersion: 2 });
   });
 
   app.get('/api/public-url', (req, res) => {
@@ -166,10 +225,21 @@ export async function createGameServer() {
 
   // Socket.IO handlers
   io.on('connection', (socket) => {
+    let lastPing=0;
+    socket.on('net:ping', (cb?: (response: unknown)=>void) => {
+      if(typeof cb!=='function')return;
+      const now=performance.now();if(now-lastPing<250){cb({ok:false});return;}lastPing=now;
+      cb({ok:true,serverTimeMs:Date.now(),transport:socket.conn.transport.name});
+    });
+    socket.on('net:hostMetrics',(payload:{roomCode?:string;hostSecret?:string}={},cb?:(result:unknown)=>void)=>{
+      if(!engine.verifyHost(String(payload?.roomCode||''),payload?.hostSecret)){cb?.({ok:false});return;}
+      cb?.({ok:true,eventLoopP95Ms:loopDelay.percentile(95)/1e6,eventLoopMaxMs:loopDelay.max/1e6,...metrics.get(payload.roomCode!)});
+    });
     socket.on(
       'host:create',
       (
         payload: {
+          protocolVersion?: number;
           isDemo?: boolean;
           demoCount?: number;
           config?: Partial<RaceConfig>;
@@ -187,13 +257,9 @@ export async function createGameServer() {
               typeof payload?.demoCount === 'number' ? payload.demoCount : 30;
             engine.populateDemoRacers(created.roomCode, created.hostSecret, count);
           }
-          socket.join(`room:${created.roomCode}`);
+          subscribe(socket,created.roomCode,'host',payload.protocolVersion);
           socket.join(`host:${created.roomCode}`);
-          socket.data = {
-            role: 'host',
-            roomCode: created.roomCode,
-          };
-          const snapshot = engine.getRoomSnapshot(created.roomCode)!;
+          const snapshot = currentSnapshot(created.roomCode)!;
           cb?.({
             ok: true,
             roomCode: created.roomCode,
@@ -209,7 +275,7 @@ export async function createGameServer() {
     socket.on(
       'host:reconnect',
       (
-        payload: { roomCode?: string; hostSecret?: string } = {},
+        payload: { roomCode?: string; hostSecret?: string; protocolVersion?:number } = {},
         cb?: (res: unknown) => void,
       ) => {
         const roomCode = String(payload?.roomCode || '').trim().toUpperCase();
@@ -222,10 +288,9 @@ export async function createGameServer() {
           });
           return;
         }
-        socket.join(`room:${roomCode}`);
+        subscribe(socket,roomCode,'host',payload.protocolVersion);
         socket.join(`host:${roomCode}`);
-        socket.data = { role: 'host', roomCode };
-        cb?.({ ok: true, snapshot: engine.getRoomSnapshot(roomCode) });
+        cb?.({ ok: true, snapshot: currentSnapshot(roomCode) });
       },
     );
 
@@ -248,30 +313,28 @@ export async function createGameServer() {
         );
         if (result.ok) {
           broadcastRoomSnapshot(roomCode, true);
-          sendPersonalStates(roomCode);
         }
-        cb?.(result);
+        cb?.(withSnapshot(result));
       },
     );
 
     socket.on(
       'host:start',
       (
-        payload: { roomCode?: string; hostSecret?: string } = {},
+        payload: { roomCode?: string; hostSecret?: string; protocolVersion?:number } = {},
         cb?: (res: unknown) => void,
       ) => {
         const roomCode = String(payload?.roomCode || '').trim().toUpperCase();
         const hostSecret = String(payload?.hostSecret || '');
         const result = engine.startCountdown(roomCode, hostSecret);
         if (!result.ok) {
-          cb?.(result);
+          cb?.(withSnapshot(result));
           return;
         }
 
         clearRoomTimers(roomCode);
         broadcastRoomSnapshot(roomCode, true);
-        sendPersonalStates(roomCode);
-        cb?.(result);
+        cb?.(withSnapshot(result));
 
         const cdTimer = setInterval(() => {
           const tick = engine.tickCountdown(roomCode);
@@ -281,7 +344,6 @@ export async function createGameServer() {
             return;
           }
           broadcastRoomSnapshot(roomCode, true);
-          sendPersonalStates(roomCode);
           if (tick.startedRace) {
             clearInterval(cdTimer);
             countdownTimers.delete(roomCode);
@@ -299,7 +361,7 @@ export async function createGameServer() {
     socket.on(
       'host:abort',
       (
-        payload: { roomCode?: string; hostSecret?: string } = {},
+        payload: { roomCode?: string; hostSecret?: string; protocolVersion?:number } = {},
         cb?: (res: unknown) => void,
       ) => {
         const roomCode = String(payload?.roomCode || '').trim().toUpperCase();
@@ -308,28 +370,26 @@ export async function createGameServer() {
         if (result.ok) {
           clearRoomTimers(roomCode);
           broadcastRoomSnapshot(roomCode, true);
-          io.to(`room:${roomCode}`).emit('room:aborted', result.snapshot);
-          sendPersonalStates(roomCode);
+          io.to(`room:${roomCode}`).emit('room:aborted', currentSnapshot(roomCode));
         }
-        cb?.(result);
+        cb?.(withSnapshot(result));
       },
     );
 
     socket.on(
       'host:reset',
       (
-        payload: { roomCode?: string; hostSecret?: string } = {},
+        payload: { roomCode?: string; hostSecret?: string; protocolVersion?:number } = {},
         cb?: (res: unknown) => void,
       ) => {
         const roomCode = String(payload?.roomCode || '').trim().toUpperCase();
         const hostSecret = String(payload?.hostSecret || '');
-        clearRoomTimers(roomCode);
         const result = engine.resetToLobby(roomCode, hostSecret);
         if (result.ok) {
+          clearRoomTimers(roomCode);
           broadcastRoomSnapshot(roomCode, true);
-          sendPersonalStates(roomCode);
         }
-        cb?.(result);
+        cb?.(withSnapshot(result));
       },
     );
 
@@ -359,15 +419,15 @@ export async function createGameServer() {
           }
           broadcastRoomSnapshot(roomCode, true);
         }
-        cb?.(result);
+        cb?.(withSnapshot(result));
       },
     );
 
     socket.on(
       'projector:watch',
-      (payload: { roomCode?: string } = {}, cb?: (res: unknown) => void) => {
+      (payload: { roomCode?: string; protocolVersion?:number } = {}, cb?: (res: unknown) => void) => {
         const roomCode = String(payload?.roomCode || '').trim().toUpperCase();
-        const snapshot = engine.getRoomSnapshot(roomCode);
+        const snapshot = currentSnapshot(roomCode);
         if (!snapshot) {
           cb?.({
             ok: false,
@@ -375,8 +435,7 @@ export async function createGameServer() {
           });
           return;
         }
-        socket.join(`room:${roomCode}`);
-        socket.data = { role: 'projector', roomCode };
+        subscribe(socket,roomCode,'projector',payload.protocolVersion);
         cb?.({ ok: true, snapshot });
       },
     );
@@ -387,6 +446,7 @@ export async function createGameServer() {
         payload: {
           roomCode?: string;
           nickname?: string;
+          protocolVersion?: number;
           playerId?: string;
           playerToken?: string;
           appearance?: unknown;
@@ -404,19 +464,18 @@ export async function createGameServer() {
         });
 
         if (!result.ok || !result.playerId) {
-          cb?.(result);
+          cb?.(withSnapshot(result));
           return;
         }
 
-        socket.join(`room:${roomCode}`);
-        socket.data = {
-          role: 'player',
-          roomCode,
-          playerId: result.playerId,
-        };
-
-        broadcastRoomSnapshot(roomCode, true);
-        cb?.(result);
+        subscribe(socket,roomCode,'player',payload.protocolVersion);
+        const tapEpoch=randomUUID();
+        socket.data.playerId=result.playerId;socket.data.tapEpoch=tapEpoch;
+        tapEpochs.set(`${roomCode}:${result.playerId}`,tapEpoch);
+        const state=personalState(currentSnapshot(roomCode)!,engine.getPhoneState(roomCode,result.playerId)!.player);
+        const nextTapSeq=(engine.getRoom(roomCode)?.players.get(result.playerId)?.lastSeq ?? 0)+1;
+        broadcastRoomSnapshot(roomCode,true);
+        cb?.({...result,state,tapEpoch,nextTapSeq,protocolVersion:2});
       },
     );
 
@@ -433,7 +492,7 @@ export async function createGameServer() {
         playerId: socket.data.playerId, playerToken: payload.playerToken,
         roundId: payload.roundId, appearance: payload.appearance });
       if (result.ok) broadcastRoomSnapshot(socket.data.roomCode, true);
-      cb?.(result);
+      cb?.(result.ok ? {...result,state:personalState(currentSnapshot(socket.data.roomCode)!,result.state!.player)} : result);
     });
 
     socket.on(
@@ -452,6 +511,11 @@ export async function createGameServer() {
         }
 
         const roomCode = payload.roomCode.trim().toUpperCase();
+        if(socket.data.role!=='player' || socket.data.roomCode!==roomCode || socket.data.playerId!==payload.playerId ||
+           typeof payload.tapEpoch!=='string' || payload.tapEpoch!==socket.data.tapEpoch || tapEpochs.get(`${roomCode}:${payload.playerId}`)!==payload.tapEpoch) {
+          cb?.({ok:false,reason:'expired_connection',roundId:payload.roundId,seq:payload.seq});return;
+        }
+        const serverReceivedAtMs=Date.now(),started=performance.now();
         const result = engine.processTapBatch({
           roomCode,
           playerId: payload.playerId,
@@ -461,7 +525,7 @@ export async function createGameServer() {
           taps: payload.taps,
         });
 
-        cb?.(result.ack);
+        cb?.({...result.ack,...stamp(roomCode),roomCode,serverReceivedAtMs,serverProcessingMs:performance.now()-started});
 
         if (result.newlyFinished.length > 0) {
           io.to(`room:${roomCode}`).emit('room:finisher', {
@@ -472,19 +536,19 @@ export async function createGameServer() {
         if (result.raceCompleted) {
           clearRoomTimers(roomCode);
           broadcastRoomSnapshot(roomCode, true);
-          const snap = engine.getRoomSnapshot(roomCode);
+          const snap = currentSnapshot(roomCode);
           if (snap) {
             io.to(`room:${roomCode}`).emit('room:podium', snap);
           }
-          sendPersonalStates(roomCode);
         } else if (result.ack.acceptedDelta > 0) {
-          broadcastRoomSnapshot(roomCode, false);
+          dirtyRooms.add(roomCode);
         }
       },
     );
 
     socket.on('disconnect', () => {
       if (
+        tapEpochs.get(`${socket.data?.roomCode}:${socket.data?.playerId}`) === socket.data?.tapEpoch &&
         socket.data?.role === 'player' &&
         socket.data?.roomCode &&
         socket.data?.playerId
@@ -497,7 +561,7 @@ export async function createGameServer() {
     });
   });
 
-  if (!IS_PROD) {
+  if (serveAssets && !IS_PROD) {
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
       server: {
@@ -506,15 +570,21 @@ export async function createGameServer() {
       },
       appType: 'spa',
     });
+    viteCleanup=()=>vite.close();
     app.use(vite.middlewares);
-  } else {
+  } else if (serveAssets) {
     const distDir = path.resolve(__dirname, 'dist');
-    app.use(express.static(distDir, { maxAge: '1h' }));
+    app.use(express.static(distDir, { maxAge: '1h', setHeaders(res,file) { if(file.endsWith('.html'))res.setHeader('Cache-Control','no-cache'); } }));
     app.get('*', (_req, res) => {
       res.sendFile(path.join(distDir, 'index.html'));
     });
   }
 
+  server.on('close',()=>{
+    for(const code of new Set([...countdownTimers.keys(),...raceLoopTimers.keys()]))clearRoomTimers(code);
+    for(const timer of deferredFullBroadcasts.values())clearTimeout(timer);
+    deferredFullBroadcasts.clear();loopDelay.disable();void viteCleanup?.();
+  });
   return { app, server, io, engine };
 }
 

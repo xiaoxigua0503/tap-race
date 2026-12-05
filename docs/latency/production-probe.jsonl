@@ -1,0 +1,2 @@
+{"url":"https://taprace.34.143.202.145.sslip.io","mode":"upgrade","transport":"websocket","upgrades":["websocket"],"samplesMs":[1050.5,1319.3,272.6,313.9,273.5,328.2,286.9,312.1],"p50Ms":313.9,"p95Ms":1319.3,"jitterMs":216.9,"scope":"this machine only; not the user phone or VPN A/B"}
+{"url":"https://taprace.34.143.202.145.sslip.io","mode":"polling","transport":"polling","upgrades":[],"samplesMs":[864.2,2710.3,1404.8,870.3,4540.3,2953,5460.5,3923],"p50Ms":2953,"p95Ms":5460.5,"jitterMs":1855.5,"scope":"this machine only; not the user phone or VPN A/B"}

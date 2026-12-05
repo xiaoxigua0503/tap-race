@@ -1,7 +1,11 @@
+import { NetworkDiagnostics } from './NetworkDiagnostics';
+import { createGameSocket, markReceived, markRendered } from '../network/socketClient';
+import { LatestStateGate, mergePhoneProgress, type PhoneProgress } from '../network/protocol';
+import { TapOutbox, TAP_BATCH_MS } from '../network/tapOutbox';
 import { CandyCustomizer } from './CandyCustomizer';
 import { DEFAULT_APPEARANCE, type Appearance } from '../shared/appearance';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { io, type Socket } from 'socket.io-client';
+import { type Socket } from 'socket.io-client';
 import { ArrowLeft, Trophy, WifiOff } from 'lucide-react';
 import type { PhonePlayerState, TapBatchAck } from '../shared/types';
 import { CottonCandyAvatar } from './CottonCandyAvatar';
@@ -27,8 +31,9 @@ interface TapPop {
 
 export function PhoneView({ initialRoomCode = '', onExitToHome }: PhoneViewProps) {
   const socketRef = useRef<Socket | null>(null);
-  const pendingTapsRef = useRef<number>(0);
-  const seqRef = useRef<number>(0);
+  const outboxRef = useRef<TapOutbox | null>(null);
+  const tapEpochRef = useRef('');
+  const stateGateRef = useRef(new LatestStateGate());
   const lastRoundIdRef = useRef<string>('');
   const sessionRef = useRef<SavedPlayerSession | null>(null);
   const stateRef = useRef<PhonePlayerState | null>(null);
@@ -42,6 +47,7 @@ export function PhoneView({ initialRoomCode = '', onExitToHome }: PhoneViewProps
   const [joining, setJoining] = useState<boolean>(false);
   const [styling, setStyling] = useState(false);
 
+  const [tapReady, setTapReady] = useState(false);
   const [connected, setConnected] = useState<boolean>(false);
   const [playerState, setPlayerState] = useState<PhonePlayerState | null>(null);
   const [localTapCount, setLocalTapCount] = useState<number>(0);
@@ -63,26 +69,27 @@ export function PhoneView({ initialRoomCode = '', onExitToHome }: PhoneViewProps
   }, [playerState]);
 
   const applyServerState = useCallback((next: PhonePlayerState) => {
+    const session=sessionRef.current;
+    if(!session || next.roomCode!==session.roomCode || next.player.id!==session.playerId)return;
+    if (!stateGateRef.current.accept(next)) return;
+    markReceived(next);
     if (lastRoundIdRef.current !== next.roundId) {
       lastRoundIdRef.current = next.roundId;
-      seqRef.current = 0;
-      pendingTapsRef.current = 0;
+      outboxRef.current?.reset();
       setLocalTapCount(0);
     }
     if (next.status !== 'lobby') setStyling(false);
+    stateRef.current = next;
     setPlayerState(next);
   }, []);
 
   useEffect(() => {
-    const sock = io({
-      transports: ['websocket', 'polling'],
-      reconnection: true,
-      reconnectionDelay: 400,
-      reconnectionDelayMax: 2000,
-    });
+    const sock = createGameSocket();
     socketRef.current = sock;
 
     sock.on('connect', () => {
+      stateGateRef.current.reset();
+      tapEpochRef.current='';setTapReady(false);outboxRef.current?.reset();
       setConnected(true);
       let saved: SavedPlayerSession | null = sessionRef.current;
       if (!saved) {
@@ -104,6 +111,7 @@ export function PhoneView({ initialRoomCode = '', onExitToHome }: PhoneViewProps
         sock.emit(
           'player:join',
           {
+            protocolVersion: 2,
             roomCode: saved.roomCode,
             nickname: saved.nickname,
             playerId: saved.playerId,
@@ -112,10 +120,14 @@ export function PhoneView({ initialRoomCode = '', onExitToHome }: PhoneViewProps
           (res: {
             ok: boolean;
             state?: PhonePlayerState;
+            tapEpoch?: string; nextTapSeq?: number;
           }) => {
             if (res?.ok && res.state) {
               sessionRef.current = saved;
               applyServerState(res.state);
+              tapEpochRef.current=res.tapEpoch ?? '';
+              outboxRef.current?.reset((res.nextTapSeq ?? 1)-1);
+              setTapReady(!!res.tapEpoch);
             } else {
               sessionRef.current = null;
               try {
@@ -128,7 +140,13 @@ export function PhoneView({ initialRoomCode = '', onExitToHome }: PhoneViewProps
     });
 
     sock.on('disconnect', () => {
+      tapEpochRef.current='';setTapReady(false);outboxRef.current?.reset();
       setConnected(false);
+    });
+
+    sock.on('phone:progress', (update: PhoneProgress) => {
+      const base=stateRef.current;
+      if(base){const next=mergePhoneProgress(base,update);if(next)applyServerState(next);}
     });
 
     sock.on('phone:state', (next: PhonePlayerState) => {
@@ -137,7 +155,8 @@ export function PhoneView({ initialRoomCode = '', onExitToHome }: PhoneViewProps
 
     sock.on('player:removed', (data: { reason?: string }) => {
       sessionRef.current = null;
-      pendingTapsRef.current = 0;
+      stateGateRef.current.reset();tapEpochRef.current='';setTapReady(false);
+      outboxRef.current?.reset();
       try {
         sessionStorage.removeItem(PLAYER_SESSION_KEY);
       } catch {}
@@ -153,6 +172,7 @@ export function PhoneView({ initialRoomCode = '', onExitToHome }: PhoneViewProps
       const me = snap.players.find((p: { id: string }) => p.id === sess.playerId);
       if (!me) return;
       applyServerState({
+        streamId:snap.streamId,snapshotSeq:snap.snapshotSeq,serverTimeMs:snap.serverTimeMs,
         roomCode: snap.roomCode,
         roundId: snap.roundId,
         status: snap.status,
@@ -172,62 +192,30 @@ export function PhoneView({ initialRoomCode = '', onExitToHome }: PhoneViewProps
     };
   }, [applyServerState, initialRoomCode]);
 
-  // Flush batched taps every 130ms while connected & racing
   useEffect(() => {
-    const timer = window.setInterval(() => {
-      const sock = socketRef.current;
-      const sess = sessionRef.current;
-      const st = stateRef.current;
-      if (
-        !sock ||
-        !sock.connected ||
-        !sess ||
-        !st ||
-        st.status !== 'racing' ||
-        st.player.finishedPlace !== null
-      ) {
-        return;
-      }
-      const batch = pendingTapsRef.current;
-      if (batch <= 0) return;
+    const socket=socketRef.current;if(!socket)return;
+    const outbox=new TapOutbox(socket,()=>{
+      const session=sessionRef.current,state=stateRef.current;
+      return session && state?.status==='racing' && state.player.finishedPlace===null && tapEpochRef.current
+        ? {...session,roundId:state.roundId,tapEpoch:tapEpochRef.current} : null;
+    },(ack:TapBatchAck)=>{
+      const prev=stateRef.current;
+      if(!prev || prev.roundId!==ack.roundId)return;
+      applyServerState({...prev,...{streamId:ack.streamId,snapshotSeq:ack.snapshotSeq,serverTimeMs:ack.serverTimeMs},status:ack.status,
+        player:{...prev.player,acceptedTaps:ack.acceptedTaps,progress:ack.progress,rank:ack.rank,finishedPlace:ack.finishedPlace,finishTimeMs:ack.finishTimeMs}});
+    });
+    outboxRef.current=outbox;
+    const timer=window.setInterval(()=>outbox.flush(),TAP_BATCH_MS);
+    const visibility=()=>{if(document.hidden)outbox.discardQueued();};
+    document.addEventListener('visibilitychange',visibility);
+    return ()=>{clearInterval(timer);document.removeEventListener('visibilitychange',visibility);outbox.reset();outboxRef.current=null;};
+  },[applyServerState]);
 
-      pendingTapsRef.current = 0;
-      seqRef.current += 1;
-      const seq = seqRef.current;
-
-      sock.emit(
-        'player:tapBatch',
-        {
-          roomCode: sess.roomCode,
-          playerId: sess.playerId,
-          playerToken: sess.playerToken,
-          roundId: st.roundId,
-          seq,
-          taps: batch,
-        },
-        (ack: TapBatchAck) => {
-          if (!ack?.ok) return;
-          setPlayerState((prev) => {
-            if (!prev || prev.roundId !== ack.roundId) return prev;
-            return {
-              ...prev,
-              status: ack.status,
-              player: {
-                ...prev.player,
-                acceptedTaps: ack.acceptedTaps,
-                progress: ack.progress,
-                rank: ack.rank,
-                finishedPlace: ack.finishedPlace,
-                finishTimeMs: ack.finishTimeMs,
-              },
-            };
-          });
-        },
-      );
-    }, 130);
-
-    return () => clearInterval(timer);
-  }, []);
+  useEffect(()=>{
+    if(!playerState)return;
+    const frame=requestAnimationFrame(()=>markRendered(playerState));
+    return ()=>cancelAnimationFrame(frame);
+  },[playerState]);
 
   const handleJoinSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -253,6 +241,7 @@ export function PhoneView({ initialRoomCode = '', onExitToHome }: PhoneViewProps
     sock.emit(
       'player:join',
       {
+        protocolVersion: 2,
         roomCode: cleanCode,
         nickname: cleanNick,
       },
@@ -262,6 +251,7 @@ export function PhoneView({ initialRoomCode = '', onExitToHome }: PhoneViewProps
         playerId?: string;
         playerToken?: string;
         state?: PhonePlayerState;
+        tapEpoch?: string; nextTapSeq?: number;
       }) => {
         setJoining(false);
         if (!res?.ok || !res.playerId || !res.playerToken || !res.state) {
@@ -275,10 +265,14 @@ export function PhoneView({ initialRoomCode = '', onExitToHome }: PhoneViewProps
           nickname: res.state.player.nickname,
         };
         sessionRef.current = saved;
+        stateGateRef.current.reset();
         try {
           sessionStorage.setItem(PLAYER_SESSION_KEY, JSON.stringify(saved));
         } catch {}
         applyServerState(res.state);
+        tapEpochRef.current=res.tapEpoch ?? '';
+        outboxRef.current?.reset((res.nextTapSeq ?? 1)-1);
+        setTapReady(!!res.tapEpoch);
         setStyling(res.state.status === 'lobby');
       },
     );
@@ -286,7 +280,8 @@ export function PhoneView({ initialRoomCode = '', onExitToHome }: PhoneViewProps
 
   const handleLeaveRoom = () => {
     sessionRef.current = null;
-    pendingTapsRef.current = 0;
+    stateGateRef.current.reset();tapEpochRef.current='';setTapReady(false);
+    outboxRef.current?.reset();
     try {
       sessionStorage.removeItem(PLAYER_SESSION_KEY);
     } catch {}
@@ -304,7 +299,7 @@ export function PhoneView({ initialRoomCode = '', onExitToHome }: PhoneViewProps
     if (playerState.player.finishedPlace !== null) return;
 
     e.preventDefault();
-    pendingTapsRef.current += 1;
+    outboxRef.current?.enqueue();
     setLocalTapCount((c) => c + 1);
     setIsPressed(true);
     window.setTimeout(() => setIsPressed(false), 75);
@@ -458,7 +453,7 @@ export function PhoneView({ initialRoomCode = '', onExitToHome }: PhoneViewProps
   const { player } = playerState;
   const pct = Math.round(player.progress * 100);
   const canTap =
-    connected &&
+    connected && tapReady &&
     playerState.status === 'racing' &&
     player.finishedPlace === null;
 
@@ -467,6 +462,7 @@ export function PhoneView({ initialRoomCode = '', onExitToHome }: PhoneViewProps
       className="phone-tap-surface min-h-dvh max-h-dvh overflow-hidden bg-[#FBF4E6] text-[#2A1810] flex flex-col justify-between px-4 py-3.5 max-w-md mx-auto"
       data-testid="phone-controller"
     >
+      {import.meta.env.DEV && new URLSearchParams(window.location.search).get('netDebug')==='1' && <NetworkDiagnostics socket={socketRef.current}/>}
       {/* Compact Game Identity & Room Header */}
       <header className="flex items-center justify-between gap-2 pb-2.5 border-b border-[#E6D4B6]">
         <div className="min-w-0">
@@ -561,7 +557,7 @@ export function PhoneView({ initialRoomCode = '', onExitToHome }: PhoneViewProps
 
         <div className="mt-2.5 w-full h-3.5 rounded-full bg-[#EFE1C6] overflow-hidden">
           <div
-            className="h-full bg-[#16796F] transition-all duration-150"
+            className="h-full bg-[#16796F]"
             style={{ width: `${pct}%` }}
           />
         </div>

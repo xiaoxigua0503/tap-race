@@ -1,3 +1,5 @@
+import { advanceVisualProgress } from '../game/progressInterpolation';
+import { markRendered } from '../network/socketClient';
 import { createCandyIdleProfile, type CandyIdleProfile } from '../game/candyIdleMotion';
 import { useEffect, useRef } from 'react';
 import { isSoftwareCanvasMode } from '../game/assetsRegistry';
@@ -19,6 +21,8 @@ interface RaceCanvasProps {
 interface RacerVisualState {
   player: PublicPlayer;
   displayProgress: number;
+  targetProgress: number;
+  targetUpdatedAtMs: number;
   lobbyBlend: number; // 1 in lobby gathering area, glides smoothly to 0 at start line
   distanceAccum: number;
   lastProgress: number;
@@ -127,6 +131,7 @@ export function RaceCanvas({ snapshot, onSceneChange }: RaceCanvasProps) {
     let timerId = 0;
     let destroyed = false;
     let lastFrameMs = performance.now();
+    let visualRoundId = snapshotRef.current.roundId;
 
     const frame = (nowMs: number) => {
       if (destroyed || document.hidden) return;
@@ -136,6 +141,7 @@ export function RaceCanvas({ snapshot, onSceneChange }: RaceCanvasProps) {
       const timeSec = nowMs / 1000;
 
       const snap = snapshotRef.current;
+      if(snap.roundId!==visualRoundId){racerStates.clear();visualRoundId=snap.roundId;}
 
       // Sync racer visual states with latest server snapshot
       const activeIds = new Set<string>();
@@ -146,6 +152,7 @@ export function RaceCanvas({ snapshot, onSceneChange }: RaceCanvasProps) {
           racerStates.set(p.id, {
             player: p,
             displayProgress: p.progress,
+            targetProgress:p.progress,targetUpdatedAtMs:nowMs,
             lobbyBlend: snap.status === 'lobby' ? 1 : 0,
             distanceAccum: p.progress * 100,
             lastProgress: p.progress,
@@ -210,12 +217,8 @@ export function RaceCanvas({ snapshot, onSceneChange }: RaceCanvasProps) {
             : item.lobbyBlend + (targetBlend - item.lobbyBlend) * blendLerp;
 
         const target = item.player.progress;
-        const lerpFactor = 1 - Math.exp(-12 * dt);
-        const prev = item.displayProgress;
-        item.displayProgress =
-          Math.abs(target - prev) < 0.0005
-            ? target
-            : prev + (target - prev) * lerpFactor;
+        if(item.targetProgress!==target){item.targetProgress=target;item.targetUpdatedAtMs=nowMs;}
+        item.displayProgress=advanceVisualProgress(item.displayProgress,target,dt,(nowMs-item.targetUpdatedAtMs));
 
         const delta = Math.max(0, item.displayProgress - item.lastProgress);
         item.lastProgress = item.displayProgress;
@@ -397,6 +400,7 @@ export function RaceCanvas({ snapshot, onSceneChange }: RaceCanvasProps) {
       }
       ctx.restore();
 
+      markRendered(snap);
       const elapsedFrame = performance.now() - frameStart;
       if (softwareMode || elapsedFrame > 6) {
         const yieldMs = softwareMode ? 80 : Math.min(45, Math.round(elapsedFrame * 1.5));
