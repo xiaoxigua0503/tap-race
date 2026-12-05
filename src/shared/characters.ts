@@ -4,6 +4,7 @@ import type {
   CottonExpression,
   CottonPaletteId,
   CottonSilhouette,
+  CottonSpriteId,
 } from './types';
 
 export interface PaletteSpec {
@@ -118,27 +119,123 @@ export const COTTON_PALETTES: Record<CottonPaletteId, PaletteSpec> = {
   },
 };
 
-export const SILHOUETTE_LIST: { id: CottonSilhouette; nameVi: string }[] = [
-  { id: 'classic-cloud', nameVi: 'Mây Bồng Bềnh' },
-  { id: 'swirl-cone', nameVi: 'Xoắn Ốc' },
-  { id: 'bear-tuft', nameVi: 'Gấu Bông' },
-  { id: 'star-puff', nameVi: 'Ngôi Sao' },
-  { id: 'bunny-fluff', nameVi: 'Thỏ Ngọc' },
-  { id: 'crown-bun', nameVi: 'Bánh Bao' },
+export interface CottonSpriteSpec {
+  id: CottonSpriteId;
+  url: string;
+  nameVi: string;
+  silhouette: CottonSilhouette;
+  paletteId: CottonPaletteId;
+  accessory: CottonAccessory;
+}
+
+/**
+ * The 12 individual transparent WebP cotton candy racer sprites extracted from the festival sheet.
+ * Every sprite shares identical 256x256 dimensions and aligned ground-foot anchor (128, 240).
+ */
+export const COTTON_SPRITE_ROSTER: CottonSpriteSpec[] = [
+  {
+    id: 'candy-01',
+    url: '/assets/characters/candy_01.webp',
+    nameVi: 'Mây Dâu · Nón Lá',
+    silhouette: 'classic-cloud',
+    paletteId: 'strawberry',
+    accessory: 'non-la',
+  },
+  {
+    id: 'candy-02',
+    url: '/assets/characters/candy_02.webp',
+    nameVi: 'Xoắn Đào · Sao Vàng',
+    silhouette: 'swirl-cone',
+    paletteId: 'peach',
+    accessory: 'red-ribbon',
+  },
+  {
+    id: 'candy-03',
+    url: '/assets/characters/candy_03.webp',
+    nameVi: 'Chỏm Tím · Hoa Sen',
+    silhouette: 'swirl-cone',
+    paletteId: 'taro',
+    accessory: 'hoa-mai',
+  },
+  {
+    id: 'candy-04',
+    url: '/assets/characters/candy_04.webp',
+    nameVi: 'Mây Cốm · Quạt Sen',
+    silhouette: 'classic-cloud',
+    paletteId: 'pandan',
+    accessory: 'hoa-mai',
+  },
+  {
+    id: 'candy-05',
+    url: '/assets/characters/candy_05.webp',
+    nameVi: 'Bông Biển · Nơ Đỏ',
+    silhouette: 'crown-bun',
+    paletteId: 'ocean',
+    accessory: 'red-ribbon',
+  },
+  {
+    id: 'candy-06',
+    url: '/assets/characters/candy_06.webp',
+    nameVi: 'Ngôi Sao · Nón Lá',
+    silhouette: 'star-puff',
+    paletteId: 'mango',
+    accessory: 'non-la',
+  },
+  {
+    id: 'candy-07',
+    url: '/assets/characters/candy_07.webp',
+    nameVi: 'Gấu Hồng · Hoa Sen',
+    silhouette: 'bear-tuft',
+    paletteId: 'strawberry',
+    accessory: 'hoa-mai',
+  },
+  {
+    id: 'candy-08',
+    url: '/assets/characters/candy_08.webp',
+    nameVi: 'Xoắn Tím · Sao Vàng',
+    silhouette: 'swirl-cone',
+    paletteId: 'taro',
+    accessory: 'red-ribbon',
+  },
+  {
+    id: 'candy-09',
+    url: '/assets/characters/candy_09.webp',
+    nameVi: 'Mây Ngọc · Quạt Sen',
+    silhouette: 'classic-cloud',
+    paletteId: 'mint',
+    accessory: 'hoa-mai',
+  },
+  {
+    id: 'candy-10',
+    url: '/assets/characters/candy_10.webp',
+    nameVi: 'Trái Tim · Nón Lá',
+    silhouette: 'crown-bun',
+    paletteId: 'lotus',
+    accessory: 'non-la',
+  },
+  {
+    id: 'candy-11',
+    url: '/assets/characters/candy_11.webp',
+    nameVi: 'Xoắn Kem · Nơ Đỏ',
+    silhouette: 'swirl-cone',
+    paletteId: 'mango',
+    accessory: 'red-ribbon',
+  },
+  {
+    id: 'candy-12',
+    url: '/assets/characters/candy_12.webp',
+    nameVi: 'Cánh Sen · Hoa Vàng',
+    silhouette: 'crown-bun',
+    paletteId: 'lotus',
+    accessory: 'hoa-mai',
+  },
 ];
 
-export const PALETTE_IDS: CottonPaletteId[] = Object.keys(
-  COTTON_PALETTES,
-) as CottonPaletteId[];
-
-export const ACCESSORY_LIST: { id: CottonAccessory; nameVi: string }[] = [
-  { id: 'none', nameVi: 'Tươi Tắn' },
-  { id: 'non-la', nameVi: 'Nón Lá' },
-  { id: 'khan-ran', nameVi: 'Khăn Rằn' },
-  { id: 'sunglasses', nameVi: 'Kính Râm' },
-  { id: 'red-ribbon', nameVi: 'Nơ Đỏ' },
-  { id: 'hoa-mai', nameVi: 'Hoa Mai' },
-];
+export const COTTON_SPRITE_BY_ID: Record<CottonSpriteId, CottonSpriteSpec> =
+  Object.fromEntries(COTTON_SPRITE_ROSTER.map((s) => [s.id, s])) as Record<
+    CottonSpriteId,
+    CottonSpriteSpec
+  >;
 
 export const EXPRESSION_LIST: CottonExpression[] = [
   'happy',
@@ -149,27 +246,33 @@ export const EXPRESSION_LIST: CottonExpression[] = [
 
 export interface CharacterCombo {
   comboKey: string;
+  spriteId: CottonSpriteId;
+  spriteUrl: string;
   silhouette: CottonSilhouette;
   paletteId: CottonPaletteId;
   accessory: CottonAccessory;
+  displayLabel: string;
+  batchIndex: number;
 }
 
 /**
- * Generates all 6 * 8 * 6 = 288 distinct visual combinations.
- * Ensures up to 100+ players never share the exact same design+color+accessory combo.
+ * Generates 9 batches x 12 distinct sprites = 108 unique player character identities,
+ * ensuring up to 100 players get unique character keys and balanced distribution across all 12 designs.
  */
 export function buildCharacterInventory(): CharacterCombo[] {
   const combos: CharacterCombo[] = [];
-  for (const sil of SILHOUETTE_LIST) {
-    for (const pal of PALETTE_IDS) {
-      for (const acc of ACCESSORY_LIST) {
-        combos.push({
-          comboKey: `${sil.id}|${pal}|${acc.id}`,
-          silhouette: sil.id,
-          paletteId: pal,
-          accessory: acc.id,
-        });
-      }
+  for (let batch = 1; batch <= 9; batch++) {
+    for (const sprite of COTTON_SPRITE_ROSTER) {
+      combos.push({
+        comboKey: `${sprite.id}#${batch}`,
+        spriteId: sprite.id,
+        spriteUrl: sprite.url,
+        silhouette: sprite.silhouette,
+        paletteId: sprite.paletteId,
+        accessory: sprite.accessory,
+        displayLabel: sprite.nameVi,
+        batchIndex: batch,
+      });
     }
   }
   return combos;
@@ -181,23 +284,15 @@ export function createCharacterFromCombo(
   combo: CharacterCombo,
   expression: CottonExpression,
 ): CottonCharacter {
-  const silName =
-    SILHOUETTE_LIST.find((s) => s.id === combo.silhouette)?.nameVi ?? 'Kẹo Bông';
-  const palName = COTTON_PALETTES[combo.paletteId]?.nameVi ?? '';
-  const accName =
-    ACCESSORY_LIST.find((a) => a.id === combo.accessory)?.nameVi ?? '';
-  const displayLabel =
-    combo.accessory === 'none'
-      ? `${silName} · ${palName}`
-      : `${silName} · ${palName} · ${accName}`;
-
   return {
     comboKey: combo.comboKey,
+    spriteId: combo.spriteId,
+    spriteUrl: combo.spriteUrl,
     silhouette: combo.silhouette,
     paletteId: combo.paletteId,
     accessory: combo.accessory,
     expression,
-    displayLabel,
+    displayLabel: combo.displayLabel,
   };
 }
 

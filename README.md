@@ -32,12 +32,15 @@ npm start
 
 ---
 
-## 2. Biến môi trường (`.env.example`)
+## 2. Biến môi trường (`.env.example`) & Truy cập khách không cần đăng nhập
 
 | Biến | Mặc định | Mô tả |
 | :--- | :--- | :--- |
 | `PORT` | `3000` | Cổng HTTP & WebSocket của server |
-| `PUBLIC_URL` | *(tự nhận từ Host header)* | URL công khai dùng để sinh mã QR cho điện thoại (ví dụ `https://race.lehoi.vn`) |
+| `PUBLIC_URL` | *(bắt buộc cho mã QR)* | URL công khai dùng để sinh mã QR cho điện thoại theo định dạng `<PUBLIC_URL>/join?room=<MÃ_PHÒNG>` (ví dụ `https://race.lehoi.vn`). Hệ thống tự động chặn không tạo mã QR chứa `localhost`, tên miền nội bộ hay URL xem trước. |
+
+- **Khách tham gia không cần tài khoản Google**: Khi tự triển khai trên máy chủ/VM của bạn, người chơi chỉ cần mở `/join?room=<MÃ_PHÒNG>` (hoặc quét mã QR), nhập tên hiển thị và nhận token khách ngẫu nhiên từ máy chủ để giữ danh tính khi tải lại trang. Không sử dụng Google OAuth, Firebase Auth, Gemini API hay tài nguyên CDN của Google.
+- **Lưu ý khi chạy thử trong AI Studio Preview**: Môi trường xem trước `ais-dev-*.run.app` / `ais-pre-*.run.app` có lớp xác thực Google ở cấp hạ tầng của AI Studio trước khi chuyển tiếp vào ứng dụng. Hãy xuất mã nguồn và chạy trên máy/VM riêng (có cấu hình `PUBLIC_URL`) để khách lễ hội quét QR vào thẳng không cần đăng nhập.
 
 ---
 

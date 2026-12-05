@@ -10,7 +10,7 @@
     "preview": "vite preview",
     "clean": "rm -rf dist server.js",
     "lint": "tsc --noEmit",
-    "test": "tsx --test src/game/raceEngine.test.ts",
+    "test": "tsx --test src/game/raceEngine.test.ts src/shared/publicUrl.test.ts",
     "loadtest": "tsx scripts/loadTest100.ts"
   },
   "dependencies": {

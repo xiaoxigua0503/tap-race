@@ -1,11 +1,12 @@
 import { useMemo, useState } from 'react';
-import { MonitorPlay, Smartphone, Sparkles } from 'lucide-react';
+import { MonitorPlay, Smartphone } from 'lucide-react';
 import { HostView } from './components/HostView';
 import { PhoneView } from './components/PhoneView';
+import { ProjectorStage } from './components/ProjectorStage';
 import { CottonCandyAvatar } from './components/CottonCandyAvatar';
-import { createCharacterFromCombo, ALL_CHARACTER_COMBOS } from './shared/characters';
+import { ALL_CHARACTER_COMBOS, createCharacterFromCombo } from './shared/characters';
 
-type AppMode = 'landing' | 'host' | 'phone';
+type AppMode = 'landing' | 'host' | 'phone' | 'projector';
 
 export default function App() {
   const urlParams = useMemo(() => {
@@ -13,14 +14,23 @@ export default function App() {
     return new URLSearchParams(window.location.search);
   }, []);
 
+  const pathname =
+    typeof window !== 'undefined' ? window.location.pathname : '/';
   const roomParam = urlParams.get('room')?.trim().toUpperCase() || '';
   const autostartParam = urlParams.get('autostart') === '1';
   const modeParam = urlParams.get('mode');
   const demoParam = urlParams.get('demo');
 
   const [mode, setMode] = useState<AppMode>(() => {
-    if (roomParam || modeParam === 'phone') return 'phone';
-    if (autostartParam || modeParam === 'host' || demoParam) return 'host';
+    if (pathname.startsWith('/projector') || modeParam === 'projector') {
+      return 'projector';
+    }
+    if (pathname.startsWith('/join') || modeParam === 'phone' || roomParam) {
+      return 'phone';
+    }
+    if (pathname.startsWith('/host') || autostartParam || modeParam === 'host' || demoParam) {
+      return 'host';
+    }
     return 'landing';
   });
 
@@ -32,19 +42,32 @@ export default function App() {
     return null;
   });
 
-  const showcaseCharacters = useMemo(
+  // Five joyful cotton candy characters grouped along the sandy beach shore
+  const shoreCharacters = useMemo(
     () => [
-      createCharacterFromCombo(ALL_CHARACTER_COMBOS[1], 'happy'),
-      createCharacterFromCombo(ALL_CHARACTER_COMBOS[55], 'cheerful'),
-      createCharacterFromCombo(ALL_CHARACTER_COMBOS[112], 'wink'),
+      { char: createCharacterFromCombo(ALL_CHARACTER_COMBOS[0], 'happy'), size: 138 },
+      { char: createCharacterFromCombo(ALL_CHARACTER_COMBOS[3], 'cheerful'), size: 152 },
+      { char: createCharacterFromCombo(ALL_CHARACTER_COMBOS[5], 'happy'), size: 174 },
+      { char: createCharacterFromCombo(ALL_CHARACTER_COMBOS[8], 'wink'), size: 152 },
+      { char: createCharacterFromCombo(ALL_CHARACTER_COMBOS[11], 'cheerful'), size: 138 },
     ],
     [],
   );
+
+  if (mode === 'projector') {
+    return (
+      <ProjectorStage
+        watchRoomCode={roomParam}
+        onExitToHome={() => setMode('landing')}
+      />
+    );
+  }
 
   if (mode === 'host') {
     return (
       <HostView
         initialDemoCount={initialDemoCount}
+        autostart={autostartParam}
         onExitToHome={() => {
           setInitialDemoCount(null);
           setMode('landing');
@@ -62,95 +85,77 @@ export default function App() {
     );
   }
 
-  // Festive Vietnamese Game Title Entry Screen
+  // Full-Viewport Illustrated Festival Game Title Scene (No SaaS cards, no marketing footer)
   return (
     <main
-      className="min-h-screen bg-[#FBF4E6] text-[#2C1810] flex flex-col justify-between px-6 py-10"
+      className="relative w-screen h-screen overflow-hidden bg-[#24140E] select-none"
       data-testid="landing-screen"
     >
-      <div className="max-w-5xl w-full mx-auto flex-1 flex flex-col justify-center">
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-10 items-center">
-          <div className="lg:col-span-7">
-            <p className="text-sm font-semibold text-[#B8292F]">
-              Lễ Hội Văn Hóa Việt Nam · Đua Tốc Độ Tập Thể
-            </p>
-            <h1 className="mt-2 font-display text-4xl sm:text-6xl font-extrabold leading-tight text-[#2C1810] text-balance">
-              Hành trình xuyên Việt
-            </h1>
-            <p className="mt-4 text-base sm:text-lg text-[#5C4033] max-w-xl leading-relaxed">
-              Cuộc đua kẹo bông gòn thời gian thực cho tối đa 100 người chơi cùng lúc. Quét mã QR bằng điện thoại và chạm thật nhanh để đưa kẹo bông gòn băng qua Hạ Long, Tràng An, Huế, Hội An và Miền Tây!
-            </p>
+      {/* Full-bleed Vietnam Scenery Backdrop anchored at the ground seam */}
+      <img
+        src="/assets/backgrounds/halong.webp"
+        alt="Vịnh Hạ Long"
+        className="absolute inset-0 w-full h-full object-cover object-[50%_58%] pointer-events-none"
+        draggable={false}
+      />
 
-            {/* Primary Actions */}
-            <div className="mt-8 flex flex-wrap items-center gap-3.5">
-              <button
-                type="button"
-                data-start="true"
-                onClick={() => {
-                  setInitialDemoCount(null);
-                  setMode('host');
-                }}
-                className="inline-flex items-center gap-2 rounded-xl bg-[#D9383A] hover:bg-[#BE2B2D] text-white font-display text-base font-bold px-5 py-3.5 shadow-md transition-transform active:scale-[0.98] cursor-pointer whitespace-nowrap"
-              >
-                <MonitorPlay className="w-5 h-5" />
-                <span>Mở màn hình chính (Chủ phòng)</span>
-              </button>
+      {/* Soft Upper Sky Scrim for High-Contrast Bilingual Typography */}
+      <div
+        className="absolute inset-x-0 top-0 h-[56%] bg-gradient-to-b from-[#23140D]/62 via-[#23140D]/26 to-transparent pointer-events-none"
+        aria-hidden="true"
+      />
 
-              <button
-                type="button"
-                onClick={() => setMode('phone')}
-                className="inline-flex items-center gap-2 rounded-xl bg-white hover:bg-[#FFF5E1] text-[#2C1810] border border-[#DFCBB0] font-display text-base font-bold px-5 py-3.5 shadow-sm transition-colors cursor-pointer whitespace-nowrap"
-              >
-                <Smartphone className="w-5 h-5 text-[#B8292F]" />
-                <span>Tham gia bằng điện thoại</span>
-              </button>
-            </div>
-
-            <div className="mt-5 flex flex-wrap items-center gap-3 text-sm text-[#6E4F40]">
-              <span>Xem thử ngay:</span>
-              <button
-                type="button"
-                onClick={() => {
-                  setInitialDemoCount(60);
-                  setMode('host');
-                }}
-                className="inline-flex items-center gap-1.5 font-bold text-[#B8292F] hover:underline cursor-pointer"
-              >
-                <Sparkles className="w-4 h-4" />
-                <span>Chạy thử đường đua 60 vận động viên</span>
-              </button>
-            </div>
-          </div>
-
-          {/* Right Showcase Card: Cotton Candy Trio */}
-          <div className="lg:col-span-5 rounded-3xl bg-[#FFFDF8] border border-[#E5D5BA] p-6 sm:p-8 shadow-sm">
-            <div className="flex items-end justify-center gap-3 py-4">
-              {showcaseCharacters.map((char, idx) => (
-                <div key={char.comboKey} className="flex flex-col items-center">
-                  <CottonCandyAvatar
-                    character={char}
-                    size={idx === 1 ? 118 : 96}
-                    animate
-                  />
-                </div>
-              ))}
-            </div>
-            <div className="mt-4 pt-4 border-t border-[#EFE3CE] text-center">
-              <p className="font-display text-lg font-bold text-[#2C1810]">
-                288+ tạo hình kẹo bông gòn độc đáo
-              </p>
-              <p className="mt-1 text-sm text-[#6E4F40]">
-                Nón lá · Khăn rằn · Hoa mai · Vị cốm, dâu, xoài cát, hoa sen
-              </p>
-            </div>
-          </div>
-        </div>
+      {/* Discreet Top-Right Host Link */}
+      <div className="relative z-20 flex items-center justify-end p-5 sm:p-7">
+        <button
+          type="button"
+          onClick={() => {
+            setInitialDemoCount(null);
+            setMode('host');
+          }}
+          className="inline-flex items-center gap-2 rounded-2xl bg-[#FFF9EE]/92 hover:bg-[#FFF9EE] text-[#2A1810] border border-[#E6CA94] border-b-4 border-b-[#CCA866] font-display text-xs sm:text-sm font-bold px-4 py-2.5 shadow-md transition-transform active:translate-y-0.5 cursor-pointer whitespace-nowrap"
+        >
+          <MonitorPlay className="w-4 h-4 text-[#16796F]" />
+          <span>Dành cho MC · Host</span>
+        </button>
       </div>
 
-      <footer className="max-w-5xl w-full mx-auto pt-6 border-t border-[#E5D5BA] flex flex-wrap items-center justify-between gap-2 text-xs text-[#7A5B47]">
-        <span>Hành trình xuyên Việt · Hỗ trợ tối đa 100 người chơi đồng thời</span>
-        <span>Hạ Long · Tràng An · Huế · Hội An · Miền Tây</span>
-      </footer>
+      {/* Upper Focal Title Lockup + Primary Join CTA */}
+      <section className="relative z-20 flex flex-col items-center text-center px-6 pt-2 sm:pt-4">
+        <h1 className="font-display text-4xl sm:text-6xl lg:text-7xl font-extrabold text-[#FFF9EE] tracking-tight drop-shadow-[0_6px_18px_rgba(36,20,14,0.65)] text-balance leading-tight">
+          Hành trình xuyên Việt
+        </h1>
+        <p className="mt-1.5 font-display text-base sm:text-2xl font-extrabold tracking-[0.18em] text-[#FFE58F] drop-shadow-[0_3px_10px_rgba(36,20,14,0.75)] uppercase">
+          VIETNAM CANDY RACE
+        </p>
+
+        <div className="mt-6 sm:mt-7">
+          <button
+            type="button"
+            data-start="true"
+            onClick={() => setMode('phone')}
+            className="inline-flex items-center gap-3 rounded-2xl bg-[#E0483E] hover:bg-[#C93B32] text-[#FFF9EE] border-b-[6px] border-[#9C251D] font-display text-lg sm:text-xl font-extrabold px-8 py-4 shadow-xl transition-transform active:translate-y-0.5 cursor-pointer whitespace-nowrap"
+          >
+            <Smartphone className="w-5 h-5" />
+            <span>Tham gia · Join</span>
+          </button>
+        </div>
+      </section>
+
+      {/* Focal Cotton Candy Characters Grouped Cheerfully Along the Shore */}
+      <div
+        className="pointer-events-none absolute inset-x-0 bottom-[6%] sm:bottom-[8%] z-10 flex items-end justify-center gap-2 sm:gap-5 px-4"
+        aria-hidden="true"
+      >
+        {shoreCharacters.map((item, idx) => (
+          <div
+            key={item.char.comboKey}
+            className={`${idx === 0 || idx === 4 ? 'hidden sm:block' : 'block'}`}
+          >
+            <CottonCandyAvatar character={item.char} size={item.size} />
+          </div>
+        ))}
+      </div>
     </main>
   );
 }

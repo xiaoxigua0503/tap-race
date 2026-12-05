@@ -1,5 +1,7 @@
 import { useEffect, useRef } from 'react';
+import { isSoftwareCanvasMode } from '../game/assetsRegistry';
 import {
+  SCENE_SEAM_RATIO,
   VIETNAM_SCENES,
   drawRaceWorldBackground,
   preloadVietnamBackdrops,
@@ -16,8 +18,11 @@ interface RaceCanvasProps {
 interface RacerVisualState {
   player: PublicPlayer;
   displayProgress: number;
+  lobbyBlend: number; // 1 in lobby gathering area, glides smoothly to 0 at start line
   distanceAccum: number;
   lastProgress: number;
+  lastMovedAtMs: number;
+  joinedAtMs: number;
 }
 
 interface SugarParticle {
@@ -32,18 +37,9 @@ interface SugarParticle {
   color: string;
 }
 
-const PARTICLE_POOL_SIZE = 180;
-const labelCache = new Map<string, HTMLCanvasElement>();
+const PARTICLE_POOL_SIZE = 160;
 
-function getNicknameLabelCanvas(
-  shortName: string,
-  finishedPlace: number | null,
-): HTMLCanvasElement | null {
-  if (typeof document === 'undefined') return null;
-  const key = `${shortName}|${finishedPlace ?? 0}`;
-  const cached = labelCache.get(key);
-  if (cached) return cached;
-
+function getLabelText(shortName: string, finishedPlace: number | null): string {
   const prefix =
     finishedPlace === 1
       ? '1·'
@@ -52,41 +48,7 @@ function getNicknameLabelCanvas(
         : finishedPlace === 3
           ? '3·'
           : '';
-  const text = `${prefix}${shortName}`;
-
-  const off = document.createElement('canvas');
-  off.width = 132;
-  off.height = 24;
-  const ctx = off.getContext('2d');
-  if (!ctx) return null;
-
-  ctx.font = '700 12px "Be Vietnam Pro", system-ui, sans-serif';
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-  ctx.lineJoin = 'round';
-  ctx.lineWidth = 3.2;
-  ctx.strokeStyle =
-    finishedPlace === 1
-      ? '#7C2D12'
-      : finishedPlace === 2
-        ? '#1E293B'
-        : finishedPlace === 3
-          ? '#431407'
-          : 'rgba(28, 16, 10, 0.92)';
-  ctx.strokeText(text, 66, 12);
-
-  ctx.fillStyle =
-    finishedPlace === 1
-      ? '#FFE066'
-      : finishedPlace === 2
-        ? '#E2E8F0'
-        : finishedPlace === 3
-          ? '#FDBA74'
-          : '#FFFDF7';
-  ctx.fillText(text, 66, 12);
-
-  labelCache.set(key, off);
-  return off;
+  return `${prefix}${shortName}`;
 }
 
 export function RaceCanvas({ snapshot, onSceneChange }: RaceCanvasProps) {
@@ -100,11 +62,15 @@ export function RaceCanvas({ snapshot, onSceneChange }: RaceCanvasProps) {
   onSceneChangeRef.current = onSceneChange;
 
   useEffect(() => {
-    preloadVietnamBackdrops();
+    void preloadVietnamBackdrops();
     const container = containerRef.current;
     const canvas = canvasRef.current;
     if (!container || !canvas) return;
-    const ctx = canvas.getContext('2d', { alpha: false });
+    const softwareMode = isSoftwareCanvasMode();
+    const ctx = canvas.getContext('2d', {
+      alpha: false,
+      willReadFrequently: softwareMode,
+    });
     if (!ctx) return;
 
     const racerStates = new Map<string, RacerVisualState>();
@@ -129,12 +95,12 @@ export function RaceCanvas({ snapshot, onSceneChange }: RaceCanvasProps) {
       particleCursor = (particleCursor + 1) % PARTICLE_POOL_SIZE;
       p.active = true;
       p.x = x - 8;
-      p.y = y - 4 + (Math.random() - 0.5) * 6;
-      p.vx = -28 - Math.random() * 24;
-      p.vy = -12 - Math.random() * 18;
+      p.y = y - 3 + (Math.random() - 0.5) * 5;
+      p.vx = -26 - Math.random() * 22;
+      p.vy = -10 - Math.random() * 14;
       p.life = 0;
-      p.maxLife = 0.28 + Math.random() * 0.16;
-      p.radius = 2.2 + Math.random() * 2.2;
+      p.maxLife = 0.26 + Math.random() * 0.14;
+      p.radius = 2 + Math.random() * 1.8;
       p.color = color;
     }
 
@@ -146,7 +112,7 @@ export function RaceCanvas({ snapshot, onSceneChange }: RaceCanvasProps) {
       const rect = container.getBoundingClientRect();
       width = Math.max(320, Math.round(rect.width));
       height = Math.max(240, Math.round(rect.height));
-      dpr = Math.min(window.devicePixelRatio || 1, 2);
+      dpr = softwareMode ? 1 : Math.min(window.devicePixelRatio || 1, 2);
       canvas.width = Math.round(width * dpr);
       canvas.height = Math.round(height * dpr);
     };
@@ -155,6 +121,7 @@ export function RaceCanvas({ snapshot, onSceneChange }: RaceCanvasProps) {
     const observer = new ResizeObserver(syncSize);
     observer.observe(container);
 
+    let initializedRoster = false;
     let rafId = 0;
     let timerId = 0;
     let destroyed = false;
@@ -178,13 +145,17 @@ export function RaceCanvas({ snapshot, onSceneChange }: RaceCanvasProps) {
           racerStates.set(p.id, {
             player: p,
             displayProgress: p.progress,
+            lobbyBlend: snap.status === 'lobby' ? 1 : 0,
             distanceAccum: p.progress * 100,
             lastProgress: p.progress,
+            lastMovedAtMs: 0,
+            joinedAtMs: initializedRoster && snap.status === 'lobby' ? nowMs : -9999,
           });
         } else {
           existing.player = p;
         }
       }
+      initializedRoster = true;
       for (const id of racerStates.keys()) {
         if (!activeIds.has(id)) {
           racerStates.delete(id);
@@ -193,9 +164,9 @@ export function RaceCanvas({ snapshot, onSceneChange }: RaceCanvasProps) {
 
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
-      // 1. Background + fixed race track
+      // 1. Direct WebP background + soft crossfade synced at SCENE_SEAM_RATIO
       const bgElapsed = snap.status === 'lobby' ? 0 : snap.elapsedMs;
-      const { currentScene } = drawRaceWorldBackground(
+      const { currentScene, seamY } = drawRaceWorldBackground(
         ctx,
         width,
         height,
@@ -210,25 +181,34 @@ export function RaceCanvas({ snapshot, onSceneChange }: RaceCanvasProps) {
       }
 
       // 2. Fixed coordinate mapping: start toward left, finish clearly visible toward right
-      const horizonY = Math.round(height * 0.38);
+      const horizonY = seamY || Math.round(height * SCENE_SEAM_RATIO);
       const startX = width * 0.085;
       const finishX = width * 0.895;
       const trackSpanX = finishX - startX;
-      const trackTop = horizonY + 38;
-      const trackBottom = height - 22;
+      const trackTop = horizonY + 30;
+      const trackBottom = height - 18;
       const trackSpanY = Math.max(80, trackBottom - trackTop);
 
-      drawStartLine(ctx, startX, horizonY, height);
-      drawFinishLine(ctx, finishX, horizonY, height, timeSec);
+      if (snap.status !== 'lobby') {
+        drawStartLine(ctx, startX, horizonY, height);
+        drawFinishLine(ctx, finishX, horizonY, height, timeSec);
+      }
 
       // 3. Update & sort racers vertically (back row -> front row for proper overlap depth)
       const list = Array.from(racerStates.values());
       const count = list.length;
 
       const packScale =
-        count <= 15 ? 0.96 : count <= 40 ? 0.84 : count <= 70 ? 0.74 : 0.66;
+        count <= 12 ? 0.98 : count <= 30 ? 0.84 : count <= 60 ? 0.72 : 0.61;
 
       for (const item of list) {
+        const targetBlend = snap.status === 'lobby' ? 1 : 0;
+        const blendLerp = 1 - Math.exp(-7 * dt);
+        item.lobbyBlend =
+          Math.abs(targetBlend - item.lobbyBlend) < 0.004
+            ? targetBlend
+            : item.lobbyBlend + (targetBlend - item.lobbyBlend) * blendLerp;
+
         const target = item.player.progress;
         const lerpFactor = 1 - Math.exp(-12 * dt);
         const prev = item.displayProgress;
@@ -239,17 +219,20 @@ export function RaceCanvas({ snapshot, onSceneChange }: RaceCanvasProps) {
 
         const delta = Math.max(0, item.displayProgress - item.lastProgress);
         item.lastProgress = item.displayProgress;
-        item.distanceAccum += delta * 140;
+        if (delta > 0.00015) {
+          item.lastMovedAtMs = nowMs;
+        }
+        item.distanceAccum += delta * 145;
 
-        if (delta > 0.0008 && Math.random() < 0.3) {
+        if (delta > 0.0008 && Math.random() < 0.25) {
           const laneNorm = item.player.laneOrder / 99;
           const py = trackTop + laneNorm * trackSpanY;
           const px = startX + item.displayProgress * trackSpanX;
-          spawnSugarPuff(px, py, 'rgba(255, 250, 240, 0.85)');
+          spawnSugarPuff(px, py, 'rgba(255, 246, 232, 0.82)');
         }
       }
 
-      // Update pooled particles
+      // Update pooled dust/sugar particles
       for (let i = 0; i < PARTICLE_POOL_SIZE; i++) {
         const pt = particles[i];
         if (!pt.active) continue;
@@ -262,9 +245,15 @@ export function RaceCanvas({ snapshot, onSceneChange }: RaceCanvasProps) {
         pt.y += pt.vy * dt;
         const alpha = 1 - pt.life / pt.maxLife;
         ctx.fillStyle = pt.color;
-        ctx.globalAlpha = alpha * 0.7;
+        ctx.globalAlpha = alpha * 0.65;
         ctx.beginPath();
-        ctx.arc(pt.x, pt.y, pt.radius * (1 - (pt.life / pt.maxLife) * 0.4), 0, Math.PI * 2);
+        ctx.arc(
+          pt.x,
+          pt.y,
+          pt.radius * (1 - (pt.life / pt.maxLife) * 0.4),
+          0,
+          Math.PI * 2,
+        );
         ctx.fill();
       }
       ctx.globalAlpha = 1;
@@ -272,59 +261,150 @@ export function RaceCanvas({ snapshot, onSceneChange }: RaceCanvasProps) {
       // Depth-sort solely by laneOrder (visual Y row) — NEVER alters horizontal progress
       list.sort((a, b) => a.player.laneOrder - b.player.laneOrder);
 
+      // Collect label candidates to draw in a non-overlapping pass after all sprites
+      interface LabelCandidate {
+        x: number;
+        y: number;
+        scale: number;
+        rank: number;
+        finishedPlace: number | null;
+        text: string;
+      }
+      const labelCandidates: LabelCandidate[] = [];
+
+      const gatherLeft = width * 0.35;
+      const gatherRight = width * 0.93;
+
       for (const item of list) {
         const p = item.player;
         const laneNorm = p.laneOrder / 99;
         const y = trackTop + laneNorm * trackSpanY;
-        const depthScale = packScale * (0.88 + laneNorm * 0.22);
+        const depthScale = packScale * (0.86 + laneNorm * 0.24);
         const finishAdvance = p.finishedPlace !== null ? 10 : 0;
-        const x = startX + item.displayProgress * trackSpanX + finishAdvance;
+
+        // Scenic gathering spot stays clear of the left QR plaque, smoothly gliding to startX on countdown
+        const colNorm = ((p.laneOrder * 53 + 19) % 100) / 99;
+        const gatherX = gatherLeft + colNorm * (gatherRight - gatherLeft);
+        const raceX = startX + item.displayProgress * trackSpanX + finishAdvance;
+        const x =
+          item.lobbyBlend > 0.004
+            ? raceX + (gatherX - raceX) * item.lobbyBlend
+            : raceX;
+
+        const isGlidingToStart = snap.status === 'countdown' && item.lobbyBlend > 0.02;
         const isMoving =
-          snap.status === 'racing' &&
-          p.finishedPlace === null &&
-          Math.abs(p.progress - item.displayProgress) > 0.0004;
+          isGlidingToStart ||
+          (snap.status === 'racing' &&
+            p.finishedPlace === null &&
+            (Math.abs(p.progress - item.displayProgress) > 0.0003 ||
+              nowMs - item.lastMovedAtMs < 240));
+
+        const joinAgeMs = nowMs - item.joinedAtMs;
+        const joinPopProgress =
+          snap.status === 'lobby' && joinAgeMs >= 0 && joinAgeMs < 620
+            ? joinAgeMs / 620
+            : undefined;
 
         ctx.save();
         if (!p.connected && !p.isBot) {
-          ctx.globalAlpha = 0.55;
+          ctx.globalAlpha = 0.58;
         }
+
+        const hopPhase = isMoving
+          ? item.distanceAccum + timeSec * 4.5
+          : timeSec * 2.1 + p.laneOrder * 0.45;
 
         drawCottonCandyCanvas(ctx, p.character, {
           x,
           y,
           scale: depthScale,
-          hopPhase: item.distanceAccum,
+          hopPhase,
           isMoving,
           isFinished: p.finishedPlace !== null,
+          calmIdle: snap.status === 'lobby',
+          joinPopProgress,
           showShadow: true,
         });
-
-        // Show compact nickname above character; when 50+ racers are bunched at start,
-        // lightly fade overlapping non-leading labels so cotton candies stay visible.
-        const labelCanvas = getNicknameLabelCanvas(p.shortName, p.finishedPlace);
-        if (labelCanvas) {
-          const isBunchedAtStart = count > 45 && item.displayProgress < 0.03;
-          if (isBunchedAtStart && p.rank > 12 && p.laneOrder % 3 !== 0) {
-            ctx.restore();
-            continue;
-          }
-          const labelScale =
-            count > 60
-              ? Math.min(0.88, depthScale + 0.12)
-              : Math.min(1.05, depthScale + 0.14);
-          const lw = labelCanvas.width * labelScale;
-          const lh = labelCanvas.height * labelScale;
-          const labelY = y - 66 * depthScale;
-          ctx.drawImage(labelCanvas, x - lw * 0.5, labelY - lh * 0.5, lw, lh);
-        }
         ctx.restore();
+
+        const labelScale =
+          count > 60
+            ? Math.min(0.84, depthScale + 0.1)
+            : Math.min(1.0, depthScale + 0.12);
+        labelCandidates.push({
+          x,
+          y: Math.max(horizonY + 12, y - 88 * depthScale),
+          scale: labelScale,
+          rank: p.rank,
+          finishedPlace: p.finishedPlace,
+          text: getLabelText(p.shortName, p.finishedPlace),
+        });
       }
 
+      // Draw compact nickname labels cleanly above sprites, skipping dense overlaps
+      // while prioritizing podium finishers and Top 10 leaders.
+      labelCandidates.sort((a, b) => {
+        const af = a.finishedPlace ?? 999;
+        const bf = b.finishedPlace ?? 999;
+        if (af !== bf) return af - bf;
+        return a.rank - b.rank;
+      });
+      const placedLabels: { x: number; y: number; hw: number; hh: number }[] = [];
+      ctx.save();
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.lineJoin = 'round';
+      for (const cand of labelCandidates) {
+        const fontSize = Math.max(9.5, Math.round(11 * cand.scale * 10) / 10);
+        const estWidth = Math.max(46, cand.text.length * fontSize * 0.64);
+        const hw = estWidth * 0.56 + 6;
+        const hh = fontSize * 0.95 + 5;
+        const isTop3 = cand.finishedPlace !== null && cand.finishedPlace <= 3;
+
+        let collides = false;
+        if (!isTop3) {
+          for (const placed of placedLabels) {
+            if (
+              Math.abs(cand.x - placed.x) < hw + placed.hw &&
+              Math.abs(cand.y - placed.y) < hh + placed.hh
+            ) {
+              collides = true;
+              break;
+            }
+          }
+        }
+        if (collides) continue;
+        placedLabels.push({ x: cand.x, y: cand.y, hw, hh });
+
+        ctx.font = `700 ${fontSize}px "Be Vietnam Pro", system-ui, sans-serif`;
+        ctx.lineWidth = 3;
+        ctx.strokeStyle =
+          cand.finishedPlace === 1
+            ? '#7C2D12'
+            : cand.finishedPlace === 2
+              ? '#1E293B'
+              : cand.finishedPlace === 3
+                ? '#431407'
+                : 'rgba(28, 16, 10, 0.94)';
+        ctx.strokeText(cand.text, cand.x, cand.y);
+        ctx.fillStyle =
+          cand.finishedPlace === 1
+            ? '#FFE066'
+            : cand.finishedPlace === 2
+              ? '#E2E8F0'
+              : cand.finishedPlace === 3
+                ? '#FDBA74'
+                : '#FFFDF7';
+        ctx.fillText(cand.text, cand.x, cand.y);
+      }
+      ctx.restore();
+
       const elapsedFrame = performance.now() - frameStart;
-      if (elapsedFrame > 4 || navigator.webdriver) {
+      if (softwareMode || elapsedFrame > 6) {
+        const yieldMs = softwareMode ? 80 : Math.min(45, Math.round(elapsedFrame * 1.5));
         timerId = window.setTimeout(() => {
           if (!destroyed) rafId = requestAnimationFrame(frame);
-        }, 40);
+        }, yieldMs);
       } else {
         rafId = requestAnimationFrame(frame);
       }
@@ -364,7 +444,7 @@ function drawStartLine(
 ) {
   ctx.save();
   ctx.strokeStyle = 'rgba(255, 250, 235, 0.72)';
-  ctx.lineWidth = 4;
+  ctx.lineWidth = 3.5;
   ctx.setLineDash([10, 8]);
   ctx.beginPath();
   ctx.moveTo(startX, horizonY + 8);
@@ -373,7 +453,7 @@ function drawStartLine(
   ctx.setLineDash([]);
 
   ctx.fillStyle = '#8C5A2B';
-  ctx.fillRect(startX - 5, horizonY - 46, 10, 56);
+  ctx.fillRect(startX - 4, horizonY - 44, 8, 52);
   ctx.fillStyle = '#D9383A';
   ctx.beginPath();
   ctx.roundRect(startX - 36, horizonY - 62, 72, 22, 6);
@@ -403,14 +483,14 @@ function drawFinishLine(
   const rows = Math.ceil(trackHeight / squareSize);
   for (let r = 0; r < rows; r++) {
     const sy = horizonY + r * squareSize;
-    ctx.fillStyle = r % 2 === 0 ? '#2B1810' : '#FFF9EB';
+    ctx.fillStyle = r % 2 === 0 ? 'rgba(43, 24, 16, 0.85)' : 'rgba(255, 249, 235, 0.9)';
     ctx.fillRect(finishX - squareSize * 0.5, sy, squareSize * 0.5, squareSize);
-    ctx.fillStyle = r % 2 === 0 ? '#FFF9EB' : '#2B1810';
+    ctx.fillStyle = r % 2 === 0 ? 'rgba(255, 249, 235, 0.9)' : 'rgba(43, 24, 16, 0.85)';
     ctx.fillRect(finishX, sy, squareSize * 0.5, squareSize);
   }
 
   ctx.fillStyle = '#7D1919';
-  ctx.fillRect(finishX - 5, horizonY - 66, 10, 74);
+  ctx.fillRect(finishX - 4.5, horizonY - 66, 9, 74);
 
   const flutter = Math.sin(timeSec * 4) * 3;
   ctx.fillStyle = '#D9383A';

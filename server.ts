@@ -5,13 +5,14 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Server as SocketIOServer } from 'socket.io';
 import { RaceEngine } from './src/game/raceEngine';
+import { resolvePublicJoinBaseUrl } from './src/shared/publicUrl';
 import type { RaceConfig, TapBatchPayload } from './src/shared/types';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
 const PORT = Number(process.env.PORT) || 3000;
-const PUBLIC_URL = (process.env.PUBLIC_URL || process.env.APP_URL || '').replace(/\/+$/, '');
+const PUBLIC_URL = (process.env.PUBLIC_URL || '').replace(/\/+$/, '');
 const IS_PROD = process.env.NODE_ENV === 'production';
 
 export async function createGameServer() {
@@ -124,13 +125,26 @@ export async function createGameServer() {
   });
 
   app.get('/api/public-url', (req, res) => {
-    if (PUBLIC_URL) {
-      res.json({ publicUrl: PUBLIC_URL });
-      return;
-    }
-    const proto = req.headers['x-forwarded-proto'] || req.protocol || 'http';
-    const host = req.headers['x-forwarded-host'] || req.get('host') || `localhost:${PORT}`;
-    res.json({ publicUrl: `${proto}://${host}` });
+    const rawProto = String(
+      req.headers['x-forwarded-proto'] || req.protocol || 'http',
+    )
+      .split(',')[0]
+      .trim();
+    const rawHost = String(
+      req.headers['x-forwarded-host'] || req.get('host') || '',
+    )
+      .split(',')[0]
+      .trim();
+
+    const resolution = resolvePublicJoinBaseUrl({
+      configuredPublicUrl: PUBLIC_URL,
+      requestProto: rawProto,
+      requestHost: rawHost,
+    });
+    res.json({
+      ...resolution,
+      joinPath: '/join',
+    });
   });
 
   app.get('/api/rooms/:code', (req, res) => {
@@ -316,6 +330,54 @@ export async function createGameServer() {
           sendPersonalStates(roomCode);
         }
         cb?.(result);
+      },
+    );
+
+    socket.on(
+      'host:removePlayer',
+      (
+        payload: { roomCode?: string; hostSecret?: string; playerId?: string } = {},
+        cb?: (res: unknown) => void,
+      ) => {
+        const roomCode = String(payload?.roomCode || '').trim().toUpperCase();
+        const hostSecret = String(payload?.hostSecret || '');
+        const playerId = String(payload?.playerId || '');
+        const result = engine.removePlayer(roomCode, hostSecret, playerId);
+        if (result.ok) {
+          const sockets = io.sockets.adapter.rooms.get(`room:${roomCode}`);
+          if (sockets) {
+            for (const sid of sockets) {
+              const s = io.sockets.sockets.get(sid);
+              if (s?.data?.role === 'player' && s.data.playerId === playerId) {
+                s.emit('player:removed', {
+                  roomCode,
+                  reason: 'MC đã mời bạn rời phòng chờ.',
+                });
+                s.leave(`room:${roomCode}`);
+              }
+            }
+          }
+          broadcastRoomSnapshot(roomCode, true);
+        }
+        cb?.(result);
+      },
+    );
+
+    socket.on(
+      'projector:watch',
+      (payload: { roomCode?: string } = {}, cb?: (res: unknown) => void) => {
+        const roomCode = String(payload?.roomCode || '').trim().toUpperCase();
+        const snapshot = engine.getRoomSnapshot(roomCode);
+        if (!snapshot) {
+          cb?.({
+            ok: false,
+            error: 'Không tìm thấy phòng đua đang hoạt động.',
+          });
+          return;
+        }
+        socket.join(`room:${roomCode}`);
+        socket.data = { role: 'projector', roomCode };
+        cb?.({ ok: true, snapshot });
       },
     );
 

@@ -2,21 +2,27 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import QRCode from 'qrcode';
 import { io, type Socket } from 'socket.io-client';
 import {
+  ArrowLeft,
+  Check,
+  Copy,
+  ExternalLink,
   Maximize2,
   Minimize2,
+  MonitorPlay,
   Play,
   RotateCcw,
+  Sparkles,
   Square,
+  Trash2,
   Users,
   Volume2,
   VolumeX,
 } from 'lucide-react';
 import { soundEngine } from '../audio/soundEngine';
-import type { SceneDefinition } from '../game/backgrounds';
+import { preloadAllGameAssets } from '../game/assetsRegistry';
+import { buildPlayerJoinUrl } from '../shared/publicUrl';
 import type { PublicPlayer, RaceConfig, RoomSnapshot } from '../shared/types';
-import { CottonCandyAvatar } from './CottonCandyAvatar';
-import { PodiumOverlay } from './PodiumOverlay';
-import { RaceCanvas } from './RaceCanvas';
+import { ProjectorStage } from './ProjectorStage';
 
 const HOST_SESSION_KEY = 'htxv_host_session';
 
@@ -27,6 +33,7 @@ interface HostSession {
 
 interface HostViewProps {
   initialDemoCount?: number | null;
+  autostart?: boolean;
   onExitToHome: () => void;
 }
 
@@ -38,62 +45,83 @@ function formatElapsed(ms: number): string {
   return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}.${tenths}`;
 }
 
-export function HostView({ initialDemoCount = null, onExitToHome }: HostViewProps) {
+export function HostView({
+  initialDemoCount = null,
+  autostart = false,
+  onExitToHome,
+}: HostViewProps) {
   const socketRef = useRef<Socket | null>(null);
   const hostRootRef = useRef<HTMLDivElement | null>(null);
+  const autoStartedRef = useRef<boolean>(false);
 
   const [session, setSession] = useState<HostSession | null>(null);
   const [snapshot, setSnapshot] = useState<RoomSnapshot | null>(null);
-  const [publicUrl, setPublicUrl] = useState<string>(() =>
-    typeof window !== 'undefined' ? window.location.origin : '',
-  );
+  const [publicUrl, setPublicUrl] = useState<string>('');
+  const [qrBlockedReason, setQrBlockedReason] = useState<string>('');
   const [qrDataUrl, setQrDataUrl] = useState<string>('');
   const [errorMsg, setErrorMsg] = useState<string>('');
+  const [copiedLink, setCopiedLink] = useState<boolean>(false);
+  const [confirmAbort, setConfirmAbort] = useState<boolean>(false);
+  const [stagePreview, setStagePreview] = useState<boolean>(
+    () => Boolean(initialDemoCount || autostart),
+  );
   const [audioUnlocked, setAudioUnlocked] = useState<boolean>(
     () => soundEngine.isUnlocked(),
   );
   const [muted, setMuted] = useState<boolean>(() => soundEngine.isMuted());
   const [isFullscreen, setIsFullscreen] = useState<boolean>(false);
-  const [currentScene, setCurrentScene] = useState<SceneDefinition | null>(null);
-  const [showGoFlash, setShowGoFlash] = useState<boolean>(false);
-  const [confirmAbort, setConfirmAbort] = useState<boolean>(false);
 
   const prevCountdownRef = useRef<number | null>(null);
-  const prevStatusRef = useRef<string | null>(null);
 
-  // Fetch public URL for QR generation (supports PUBLIC_URL behind Caddy)
   useEffect(() => {
+    void preloadAllGameAssets();
     fetch('/api/public-url')
       .then((r) => r.json())
-      .then((data) => {
-        if (data?.publicUrl) {
+      .then((data: { ok?: boolean; publicUrl?: string; blockedReason?: string }) => {
+        if (data?.ok && data?.publicUrl) {
           setPublicUrl(String(data.publicUrl).replace(/\/+$/, ''));
+          setQrBlockedReason('');
+        } else {
+          setPublicUrl('');
+          setQrBlockedReason(
+            data?.blockedReason ||
+              'Chưa cấu hình PUBLIC_URL công khai cho mã QR.',
+          );
         }
       })
-      .catch(() => {});
+      .catch(() => {
+        setPublicUrl('');
+        setQrBlockedReason('Không thể xác minh PUBLIC_URL cho mã QR.');
+      });
   }, []);
 
   const joinUrl = useMemo(() => {
-    if (!snapshot) return '';
-    return `${publicUrl}/?room=${snapshot.roomCode}`;
+    if (!snapshot || !publicUrl) return '';
+    return buildPlayerJoinUrl(publicUrl, snapshot.roomCode);
   }, [publicUrl, snapshot]);
 
-  // Generate local QR code whenever joinUrl changes
+  const projectorPath = useMemo(() => {
+    if (!snapshot) return '/projector';
+    return `/projector?room=${encodeURIComponent(snapshot.roomCode)}`;
+  }, [snapshot]);
+
   useEffect(() => {
-    if (!joinUrl) return;
+    if (!joinUrl) {
+      setQrDataUrl('');
+      return;
+    }
     QRCode.toDataURL(joinUrl, {
-      width: 320,
+      width: 280,
       margin: 2,
       color: {
-        dark: '#2C1810',
-        light: '#FFFDF7',
+        dark: '#2A1810',
+        light: '#FFFFFF',
       },
     })
       .then(setQrDataUrl)
       .catch(() => {});
   }, [joinUrl]);
 
-  // Sync document.body.dataset.state for testability & clean state transitions
   useEffect(() => {
     if (!snapshot) {
       document.body.dataset.state = 'title';
@@ -113,34 +141,38 @@ export function HostView({ initialDemoCount = null, onExitToHome }: HostViewProp
       const sock = socketRef.current;
       if (!sock) return;
       setErrorMsg('');
-      sock.emit('host:create', opts, (res: {
-        ok: boolean;
-        error?: string;
-        roomCode?: string;
-        hostSecret?: string;
-        snapshot?: RoomSnapshot;
-      }) => {
-        if (!res?.ok || !res.roomCode || !res.hostSecret || !res.snapshot) {
-          setErrorMsg(res?.error || 'Không thể tạo phòng.');
-          return;
-        }
-        const nextSession = {
-          roomCode: res.roomCode,
-          hostSecret: res.hostSecret,
-        };
-        setSession(nextSession);
-        setSnapshot(res.snapshot);
-        if (!opts.isDemo) {
-          try {
-            sessionStorage.setItem(HOST_SESSION_KEY, JSON.stringify(nextSession));
-          } catch {}
-        }
-      });
+      sock.emit(
+        'host:create',
+        opts,
+        (res: {
+          ok: boolean;
+          error?: string;
+          roomCode?: string;
+          hostSecret?: string;
+          snapshot?: RoomSnapshot;
+        }) => {
+          if (!res?.ok || !res.roomCode || !res.hostSecret || !res.snapshot) {
+            setErrorMsg(res?.error || 'Không thể tạo phòng.');
+            return;
+          }
+          const nextSession = {
+            roomCode: res.roomCode,
+            hostSecret: res.hostSecret,
+          };
+          setSession(nextSession);
+          setSnapshot(res.snapshot);
+          if (!opts.isDemo) {
+            try {
+              sessionStorage.setItem(HOST_SESSION_KEY, JSON.stringify(nextSession));
+            } catch {}
+          }
+        },
+      );
     },
     [],
   );
 
-  // Connect Socket.IO and recover active room or create new room
+  // Connect Socket.IO and recover active room or initialize new room
   useEffect(() => {
     const sock = io({
       transports: ['websocket', 'polling'],
@@ -149,10 +181,11 @@ export function HostView({ initialDemoCount = null, onExitToHome }: HostViewProp
     socketRef.current = sock;
 
     sock.on('connect', () => {
-      if (initialDemoCount) {
+      if (initialDemoCount || autostart) {
+        const count = initialDemoCount || 30;
         sock.emit(
           'host:create',
-          { isDemo: true, demoCount: initialDemoCount },
+          { isDemo: true, demoCount: count },
           (res: {
             ok: boolean;
             roomCode?: string;
@@ -160,8 +193,13 @@ export function HostView({ initialDemoCount = null, onExitToHome }: HostViewProp
             snapshot?: RoomSnapshot;
           }) => {
             if (res?.ok && res.roomCode && res.hostSecret && res.snapshot) {
-              setSession({ roomCode: res.roomCode, hostSecret: res.hostSecret });
+              const nextSess = { roomCode: res.roomCode, hostSecret: res.hostSecret };
+              setSession(nextSess);
               setSnapshot(res.snapshot);
+              if (autostart && !autoStartedRef.current) {
+                autoStartedRef.current = true;
+                sock.emit('host:start', nextSess);
+              }
             }
           },
         );
@@ -200,9 +238,7 @@ export function HostView({ initialDemoCount = null, onExitToHome }: HostViewProp
     });
 
     sock.on('room:go', () => {
-      setShowGoFlash(true);
       soundEngine.playGo();
-      window.setTimeout(() => setShowGoFlash(false), 1100);
     });
 
     sock.on('room:finisher', (data: { finishers?: PublicPlayer[] }) => {
@@ -227,13 +263,16 @@ export function HostView({ initialDemoCount = null, onExitToHome }: HostViewProp
       sock.disconnect();
       socketRef.current = null;
     };
-  }, [createRoom, initialDemoCount]);
+  }, [autostart, createRoom, initialDemoCount]);
 
-  // Coordinate lobby/race music & countdown sound effects
+  // Coordinate lobby/race music & countdown audio cues
   useEffect(() => {
     if (!snapshot) return;
     if (snapshot.status === 'countdown') {
-      if (prevCountdownRef.current !== snapshot.countdownRemaining && snapshot.countdownRemaining > 0) {
+      if (
+        prevCountdownRef.current !== snapshot.countdownRemaining &&
+        snapshot.countdownRemaining > 0
+      ) {
         soundEngine.playCountdownTick(snapshot.countdownRemaining);
       }
       prevCountdownRef.current = snapshot.countdownRemaining;
@@ -246,10 +285,8 @@ export function HostView({ initialDemoCount = null, onExitToHome }: HostViewProp
     } else {
       soundEngine.stopMusic();
     }
-    prevStatusRef.current = snapshot.status;
   }, [snapshot]);
 
-  // Fullscreen listener
   useEffect(() => {
     const onFs = () => setIsFullscreen(Boolean(document.fullscreenElement));
     document.addEventListener('fullscreenchange', onFs);
@@ -265,8 +302,7 @@ export function HostView({ initialDemoCount = null, onExitToHome }: HostViewProp
       if (snapshot?.status === 'racing') soundEngine.startMusic('race');
       return;
     }
-    const nextMuted = soundEngine.toggleMute();
-    setMuted(nextMuted);
+    setMuted(soundEngine.toggleMute());
   };
 
   const handleToggleFullscreen = () => {
@@ -281,6 +317,7 @@ export function HostView({ initialDemoCount = null, onExitToHome }: HostViewProp
   const handleStartRace = () => {
     if (!socketRef.current || !session) return;
     setConfirmAbort(false);
+    setErrorMsg('');
     socketRef.current.emit(
       'host:start',
       session,
@@ -302,7 +339,7 @@ export function HostView({ initialDemoCount = null, onExitToHome }: HostViewProp
       (res: { ok: boolean; error?: string; snapshot?: RoomSnapshot }) => {
         setConfirmAbort(false);
         if (!res?.ok) {
-          setErrorMsg(res?.error || 'Không thể hủy cuộc đua.');
+          setErrorMsg(res?.error || 'Không thể dừng cuộc đua.');
         } else if (res.snapshot) {
           setSnapshot(res.snapshot);
         }
@@ -313,6 +350,7 @@ export function HostView({ initialDemoCount = null, onExitToHome }: HostViewProp
   const handleResetToLobby = () => {
     if (!socketRef.current || !session) return;
     setConfirmAbort(false);
+    setErrorMsg('');
     socketRef.current.emit(
       'host:reset',
       session,
@@ -332,496 +370,493 @@ export function HostView({ initialDemoCount = null, onExitToHome }: HostViewProp
     });
   };
 
+  const handleRemovePlayer = (playerId: string) => {
+    if (!socketRef.current || !session) return;
+    socketRef.current.emit(
+      'host:removePlayer',
+      { ...session, playerId },
+      (res: { ok: boolean; error?: string; snapshot?: RoomSnapshot }) => {
+        if (!res?.ok) {
+          setErrorMsg(res?.error || 'Không thể xóa người chơi.');
+        } else if (res.snapshot) {
+          setSnapshot(res.snapshot);
+        }
+      },
+    );
+  };
+
   const handleLaunchDemo = (demoCount: number) => {
-    createRoom({ isDemo: true, demoCount });
+    setStagePreview(true);
+    createRoom({
+      isDemo: true,
+      demoCount,
+      config: snapshot ? { targetTaps: snapshot.config.targetTaps } : undefined,
+    });
   };
 
   const handleSwitchToRealRoom = () => {
+    setStagePreview(false);
     try {
       sessionStorage.removeItem(HOST_SESSION_KEY);
     } catch {}
     createRoom({ isDemo: false });
   };
 
+  const handleCopyProjectorLink = () => {
+    if (!snapshot || typeof window === 'undefined') return;
+    const fullProjectorUrl = `${window.location.origin}${projectorPath}`;
+    void navigator.clipboard?.writeText(fullProjectorUrl).then(() => {
+      setCopiedLink(true);
+      window.setTimeout(() => setCopiedLink(false), 1800);
+    });
+  };
+
   if (!snapshot) {
     return (
-      <div className="min-h-screen flex items-center justify-center bg-[#FBF4E6] text-[#2C1810]">
+      <div className="min-h-screen flex items-center justify-center bg-[#FBF4E6] text-[#2A1810]">
         <div className="text-center">
-          <p className="font-display text-2xl font-bold">Đang khởi tạo sảnh đua…</p>
-          <p className="mt-2 text-sm text-[#6E4F40]">Kết nối máy chủ thời gian thực</p>
+          <p className="font-display text-2xl font-extrabold">
+            Đang khởi tạo bàn điều khiển MC…
+          </p>
+          <p className="mt-1 text-sm font-semibold text-[#6E4F40]">
+            Setting up Host Console…
+          </p>
         </div>
       </div>
     );
   }
 
-  // LOBBY VIEW
-  if (snapshot.status === 'lobby') {
-    const distances = [
-      { label: 'Nhanh (~20s)', taps: 80 },
-      { label: 'Chuẩn lễ hội (~45s)', taps: 180 },
-      { label: 'Đường dài (~65s)', taps: 260 },
-    ];
-
+  // Full-stage preview mode (used for Demo 30/60/100, ?autostart=1, or single-screen MC toggle)
+  if (stagePreview) {
     return (
-      <div
-        ref={hostRootRef}
-        className="min-h-screen bg-[#FBF4E6] text-[#2C1810] flex flex-col"
-        data-testid="host-lobby"
-      >
-        {/* Slim Host Utility Bar */}
-        <header className="px-6 py-4 border-b border-[#E5D5BA] flex flex-wrap items-center justify-between gap-4 bg-[#FFF9ED]">
-          <div className="flex items-center gap-4">
-            <button
-              type="button"
-              onClick={onExitToHome}
-              className="text-sm font-semibold text-[#6E4F40] hover:text-[#2C1810] whitespace-nowrap cursor-pointer"
-            >
-              ← Trang chủ
-            </button>
-            <span aria-hidden="true" className="text-[#D4BE9C]">|</span>
-            <h1 className="font-display text-xl sm:text-2xl font-extrabold text-[#B8292F] whitespace-nowrap">
-              Hành trình xuyên Việt
+      <ProjectorStage
+        externalSnapshot={snapshot}
+        isHost
+        externalJoinUrl={joinUrl}
+        onStartRace={handleStartRace}
+        onAbortRace={handleAbortRace}
+        onPlayAgain={handleResetToLobby}
+        onNewRoom={handleSwitchToRealRoom}
+        onBackToConsole={() => setStagePreview(false)}
+        onExitToHome={onExitToHome}
+      />
+    );
+  }
+
+  const distances = [
+    { label: 'Nhanh · ~20s', sub: '80 chạm', taps: 80 },
+    { label: 'Lễ hội · ~45s', sub: '180 chạm', taps: 180 },
+    { label: 'Đường dài · ~65s', sub: '260 chạm', taps: 260 },
+  ];
+
+  const isLobby = snapshot.status === 'lobby';
+  const isRacing = snapshot.status === 'racing' || snapshot.status === 'countdown';
+
+  return (
+    <div
+      ref={hostRootRef}
+      className="min-h-screen bg-[#FBF4E6] text-[#2A1810] flex flex-col"
+      data-testid="host-console"
+    >
+      {/* MC Top Bar */}
+      <header className="px-5 sm:px-8 py-3.5 border-b border-[#E6D4B6] bg-[#FFF9EE] flex flex-wrap items-center justify-between gap-4">
+        <div className="flex items-center gap-3.5">
+          <button
+            type="button"
+            onClick={onExitToHome}
+            className="inline-flex items-center gap-1.5 rounded-xl bg-[#F3E6CE] hover:bg-[#EBD9B7] px-3 py-2 text-xs font-bold text-[#2A1810] cursor-pointer whitespace-nowrap"
+          >
+            <ArrowLeft className="w-3.5 h-3.5" />
+            <span>Trang chủ</span>
+          </button>
+          <div>
+            <h1 className="font-display text-lg sm:text-xl font-extrabold text-[#2A1810] leading-tight">
+              Bảng điều khiển MC · Host Console
             </h1>
-            {snapshot.isDemo && (
-              <>
-                <span aria-hidden="true" className="text-[#D4BE9C]">·</span>
-                <span className="text-sm font-semibold text-[#9A5B13] whitespace-nowrap">
-                  Thử nghiệm ({snapshot.playerCount} VĐV mô phỏng)
-                </span>
-              </>
+            <p className="text-xs font-semibold text-[#16796F]">
+              Hành trình xuyên Việt · VIETNAM CANDY RACE
+            </p>
+          </div>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2.5">
+          <a
+            href={projectorPath}
+            target="_blank"
+            rel="noopener noreferrer"
+            data-testid="open-projector-link"
+            className="inline-flex items-center gap-2 rounded-xl bg-[#16796F] hover:bg-[#11625A] text-[#FFF9EE] border-b-2 border-[#0D4A44] px-4 py-2 text-xs sm:text-sm font-bold shadow-sm cursor-pointer whitespace-nowrap"
+          >
+            <MonitorPlay className="w-4 h-4" />
+            <span>Mở màn hình chiếu · Open Projector</span>
+            <ExternalLink className="w-3.5 h-3.5 opacity-85" />
+          </a>
+
+          <button
+            type="button"
+            onClick={() => setStagePreview(true)}
+            className="inline-flex items-center gap-1.5 rounded-xl bg-[#FFFDF8] hover:bg-[#F5EBD8] border border-[#DFC79E] px-3.5 py-2 text-xs sm:text-sm font-bold text-[#2A1810] cursor-pointer whitespace-nowrap"
+          >
+            <span>Xem sân khấu tại đây</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={handleToggleAudio}
+            className="inline-flex items-center gap-1.5 rounded-xl bg-[#FFFDF8] hover:bg-[#F5EBD8] border border-[#DFC79E] px-3 py-2 text-xs font-bold text-[#2A1810] cursor-pointer whitespace-nowrap"
+            aria-label={muted || !audioUnlocked ? 'Bật âm thanh' : 'Tắt âm thanh'}
+          >
+            {!audioUnlocked || muted ? (
+              <VolumeX className="w-4 h-4 text-[#E0483E]" />
+            ) : (
+              <Volume2 className="w-4 h-4 text-[#16796F]" />
             )}
-          </div>
+            <span className="hidden md:inline">
+              {!audioUnlocked || muted ? 'Bật âm thanh' : 'Âm thanh bật'}
+            </span>
+          </button>
 
-          <div className="flex items-center gap-3">
-            <button
-              type="button"
-              onClick={handleToggleAudio}
-              className="inline-flex items-center gap-2 rounded-xl border border-[#DFCBB0] bg-white hover:bg-[#FFF3DC] px-4 py-2 text-sm font-semibold text-[#2C1810] transition-colors whitespace-nowrap cursor-pointer"
-            >
-              {!audioUnlocked || muted ? (
-                <>
-                  <VolumeX className="w-4 h-4 text-[#B8292F]" />
-                  <span>{audioUnlocked ? 'Đang tắt tiếng' : 'Bật âm thanh'}</span>
-                </>
-              ) : (
-                <>
-                  <Volume2 className="w-4 h-4 text-emerald-700" />
-                  <span>Âm thanh đang bật</span>
-                </>
-              )}
-            </button>
+          <button
+            type="button"
+            onClick={handleToggleFullscreen}
+            className="inline-flex items-center gap-1.5 rounded-xl bg-[#FFFDF8] hover:bg-[#F5EBD8] border border-[#DFC79E] p-2 text-[#2A1810] cursor-pointer"
+            aria-label="Toàn màn hình"
+          >
+            {isFullscreen ? (
+              <Minimize2 className="w-4 h-4" />
+            ) : (
+              <Maximize2 className="w-4 h-4" />
+            )}
+          </button>
+        </div>
+      </header>
 
-            <button
-              type="button"
-              onClick={handleToggleFullscreen}
-              className="inline-flex items-center gap-2 rounded-xl border border-[#DFCBB0] bg-white hover:bg-[#FFF3DC] px-3.5 py-2 text-sm font-semibold text-[#2C1810] transition-colors whitespace-nowrap cursor-pointer"
-              aria-label="Chế độ toàn màn hình"
-            >
-              {isFullscreen ? (
-                <Minimize2 className="w-4 h-4" />
-              ) : (
-                <Maximize2 className="w-4 h-4" />
-              )}
-              <span className="hidden sm:inline">Toàn màn hình</span>
-            </button>
-          </div>
-        </header>
-
-        {/* Main 2-column Lobby Workspace */}
-        <main className="flex-1 max-w-7xl w-full mx-auto px-6 py-6 grid grid-cols-1 lg:grid-cols-12 gap-8 items-stretch">
-          {/* Left Column: Room Code, QR, Race Controls */}
-          <section className="lg:col-span-5 flex flex-col justify-between bg-[#FFFDF8] border border-[#E5D5BA] rounded-2xl p-6 shadow-sm">
-            <div>
-              {!snapshot.isDemo ? (
-                <div className="flex flex-col sm:flex-row items-center gap-6">
-                  <div className="bg-white p-2.5 rounded-2xl border border-[#E5D5BA] shadow-sm shrink-0">
-                    {qrDataUrl ? (
-                      <img
-                        src={qrDataUrl}
-                        alt={`Mã QR tham gia phòng ${snapshot.roomCode}`}
-                        className="w-44 h-44 block"
-                      />
-                    ) : (
-                      <div className="w-44 h-44 bg-[#F5EBD8] rounded-xl" />
-                    )}
-                  </div>
-                  <div className="text-center sm:text-left">
-                    <p className="text-xs font-semibold uppercase tracking-wider text-[#7A5B47]">
-                      Mã phòng tham gia
-                    </p>
-                    <p
-                      className="mt-1 font-mono-num text-5xl font-extrabold tracking-widest text-[#B8292F]"
-                      data-testid="room-code"
-                    >
-                      {snapshot.roomCode}
-                    </p>
-                    <p className="mt-2 text-sm text-[#5C4033]">
-                      Quét mã QR bằng camera điện thoại hoặc mở liên kết:
-                    </p>
-                    <p className="mt-1 font-mono-num text-xs text-[#6E4F40] break-all">
-                      {joinUrl}
-                    </p>
-                  </div>
-                </div>
-              ) : (
-                <div className="rounded-xl bg-amber-50 border border-amber-200 p-4">
-                  <p className="font-display text-lg font-bold text-amber-950">
-                    Phòng Thử Nghiệm Tách Biệt
+      {/* Main 2-Column MC Workspace */}
+      <main className="flex-1 max-w-7xl w-full mx-auto px-5 sm:px-8 py-6 grid grid-cols-1 lg:grid-cols-12 gap-6 items-stretch">
+        {/* Left Column: Room Code, Projector Link, Race Controls, Diagnostics */}
+        <section className="lg:col-span-5 flex flex-col justify-between gap-5 rounded-3xl bg-[#FFF9EE] border border-[#E6D4B6] p-5 sm:p-6 shadow-sm">
+          <div className="space-y-5">
+            {/* Room Info & Public Projector URL */}
+            <div className="flex items-center gap-4">
+              <div className="w-28 h-28 rounded-2xl bg-white border border-[#E6D4B6] p-2 shrink-0 flex items-center justify-center">
+                {qrDataUrl ? (
+                  <img
+                    src={qrDataUrl}
+                    alt={`Mã QR phòng ${snapshot.roomCode}`}
+                    className="w-full h-full object-contain"
+                  />
+                ) : (
+                  <p className="text-[11px] font-semibold text-[#8A6D5B] text-center leading-snug px-1">
+                    Chờ PUBLIC_URL công khai
                   </p>
-                  <p className="mt-1 text-sm text-amber-900">
-                    Đang chạy mô phỏng {snapshot.playerCount} vận động viên kẹo bông gòn để kiểm tra máy chiếu, cảnh quan và âm thanh. Người chơi thật không thể vào phòng này.
-                  </p>
-                  <button
-                    type="button"
-                    onClick={handleSwitchToRealRoom}
-                    className="mt-3 text-sm font-bold text-[#B8292F] hover:underline cursor-pointer"
-                  >
-                    ← Quay lại mở phòng cho người chơi thật
-                  </button>
-                </div>
-              )}
-
-              {/* Distance Configuration */}
-              <div className="mt-6 pt-5 border-t border-[#EFE3CE]">
-                <p className="text-sm font-semibold text-[#2C1810]">
-                  Độ dài đường đua
-                </p>
-                <div className="mt-2.5 grid grid-cols-3 gap-2">
-                  {distances.map((d) => {
-                    const active = snapshot.config.targetTaps === d.taps;
-                    return (
-                      <button
-                        key={d.taps}
-                        type="button"
-                        onClick={() => handleUpdateDistance(d.taps)}
-                        className={`px-3 py-2 rounded-xl text-xs font-semibold border transition-colors cursor-pointer ${
-                          active
-                            ? 'bg-[#2C1810] text-[#FFF9EB] border-[#2C1810]'
-                            : 'bg-white text-[#5C4033] border-[#DFCBB0] hover:bg-[#FFF5E1]'
-                        }`}
-                      >
-                        {d.label}
-                      </button>
-                    );
-                  })}
-                </div>
+                )}
               </div>
 
-              {/* Isolated Demo Modes */}
-              <div className="mt-5 pt-5 border-t border-[#EFE3CE]">
-                <p className="text-xs font-semibold uppercase tracking-wider text-[#7A5B47]">
-                  Chế độ thử nghiệm máy chiếu (tách biệt phòng thật)
+              <div className="min-w-0 flex-1">
+                <p className="text-xs font-bold text-[#6E4F40]">
+                  Mã phòng · Room code
                 </p>
-                <div className="mt-2.5 flex flex-wrap gap-2">
-                  {[30, 60, 100].map((cnt) => (
+                <p
+                  className="font-mono-num text-4xl font-extrabold tracking-widest text-[#E0483E]"
+                  data-testid="room-code"
+                >
+                  {snapshot.roomCode}
+                </p>
+                <div className="mt-2 flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={handleCopyProjectorLink}
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-[#F3E6CE] hover:bg-[#EBD9B7] px-2.5 py-1 text-xs font-bold text-[#2A1810] cursor-pointer"
+                  >
+                    {copiedLink ? (
+                      <>
+                        <Check className="w-3.5 h-3.5 text-[#16796F]" />
+                        <span>Đã chép link chiếu</span>
+                      </>
+                    ) : (
+                      <>
+                        <Copy className="w-3.5 h-3.5" />
+                        <span>Chép link máy chiếu</span>
+                      </>
+                    )}
+                  </button>
+                  {snapshot.isDemo && (
                     <button
-                      key={cnt}
                       type="button"
-                      onClick={() => handleLaunchDemo(cnt)}
-                      className={`px-3.5 py-2 rounded-xl text-xs font-bold border transition-colors cursor-pointer whitespace-nowrap ${
-                        snapshot.isDemo && snapshot.playerCount === cnt
-                          ? 'bg-amber-500 text-[#2C1810] border-amber-600'
-                          : 'bg-[#FFF7E6] text-[#5C4033] border-[#E3CFAF] hover:bg-amber-100'
-                      }`}
+                      onClick={handleSwitchToRealRoom}
+                      className="text-xs font-bold text-[#E0483E] hover:underline cursor-pointer"
                     >
-                      Thử {cnt} VĐV
+                      Mở phòng thật
                     </button>
-                  ))}
+                  )}
                 </div>
               </div>
             </div>
 
-            {/* Primary Start CTA */}
-            <div className="mt-6 pt-5 border-t border-[#EFE3CE]">
-              {errorMsg && (
-                <p className="mb-3 text-sm font-medium text-[#B8292F]">
-                  {errorMsg}
-                </p>
+            {/* QR / Deployment Diagnostics (MC-only, never exposed on Public Projector) */}
+            <div
+              className={`rounded-2xl px-4 py-3 text-xs border ${
+                joinUrl
+                  ? 'bg-[#EAF6F3] border-[#B8DDD5] text-[#104A44]'
+                  : 'bg-[#FEF6E6] border-[#E7C98A] text-[#6B4A12]'
+              }`}
+              data-testid="qr-diagnostics"
+            >
+              {joinUrl ? (
+                <>
+                  <p className="font-bold">Liên kết QR khách đã sẵn sàng:</p>
+                  <p className="mt-0.5 font-mono-num break-all">{joinUrl}</p>
+                </>
+              ) : (
+                <>
+                  <p className="font-bold">Chẩn đoán QR · QR Diagnostics</p>
+                  <p className="mt-0.5 leading-relaxed">
+                    {qrBlockedReason ||
+                      'Đặt biến PUBLIC_URL công khai để tạo mã QR cho điện thoại.'}
+                  </p>
+                  <p className="mt-1 font-mono-num text-[#2A1810]">
+                    Đường dẫn khách: /join?room={snapshot.roomCode}
+                  </p>
+                </>
               )}
+            </div>
+
+            {/* Race Distance Presets */}
+            <div className="pt-4 border-t border-[#EFE1C6]">
+              <div className="flex items-center justify-between">
+                <p className="text-sm font-bold text-[#2A1810]">
+                  Độ dài đường đua · Distance
+                </p>
+                {!isLobby && (
+                  <span className="text-xs font-semibold text-[#6E4F40]">
+                    Đổi được ở sảnh chờ
+                  </span>
+                )}
+              </div>
+              <div className="mt-2.5 grid grid-cols-3 gap-2">
+                {distances.map((d) => {
+                  const active = snapshot.config.targetTaps === d.taps;
+                  return (
+                    <button
+                      key={d.taps}
+                      type="button"
+                      disabled={!isLobby}
+                      onClick={() => handleUpdateDistance(d.taps)}
+                      className={`px-2.5 py-2.5 rounded-xl text-left border transition-colors cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed ${
+                        active
+                          ? 'bg-[#16796F] text-[#FFF9EE] border-[#0D4A44]'
+                          : 'bg-white text-[#2A1810] border-[#E3CFAF] hover:bg-[#FFF5E1]'
+                      }`}
+                    >
+                      <p className="text-xs font-extrabold leading-tight">
+                        {d.label}
+                      </p>
+                      <p className="mt-0.5 font-mono-num text-[11px] opacity-80">
+                        {d.sub}
+                      </p>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* Rehearsal / Demo Mode */}
+            <div className="pt-4 border-t border-[#EFE1C6]">
+              <p className="text-xs font-bold text-[#6E4F40]">
+                Chạy thử sân khấu · Rehearsal Demo
+              </p>
+              <div className="mt-2 flex flex-wrap gap-2">
+                {[30, 60, 100].map((cnt) => (
+                  <button
+                    key={cnt}
+                    type="button"
+                    onClick={() => handleLaunchDemo(cnt)}
+                    className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold border transition-colors cursor-pointer ${
+                      snapshot.isDemo && snapshot.playerCount === cnt
+                        ? 'bg-[#F5B82E] text-[#2A1810] border-[#D49817]'
+                        : 'bg-white text-[#5A3F32] border-[#E3CFAF] hover:bg-[#FFF5E1]'
+                    }`}
+                  >
+                    <Sparkles className="w-3.5 h-3.5" />
+                    <span>Thử {cnt} VĐV</span>
+                  </button>
+                ))}
+              </div>
+            </div>
+          </div>
+
+          {/* Primary MC Action Footer */}
+          <div className="pt-4 border-t border-[#EFE1C6] space-y-2.5">
+            {errorMsg && (
+              <p className="text-xs font-bold text-[#E0483E]" role="alert">
+                {errorMsg}
+              </p>
+            )}
+
+            {isLobby && (
               <button
                 type="button"
                 data-start="true"
                 disabled={snapshot.playerCount === 0}
                 onClick={handleStartRace}
-                className="w-full inline-flex items-center justify-center gap-2.5 rounded-xl bg-[#D9383A] hover:bg-[#BE2B2D] disabled:bg-[#D9C7B2] disabled:text-[#7D6654] text-white font-display text-xl font-bold py-4 px-6 shadow-md transition-transform active:scale-[0.99] cursor-pointer disabled:cursor-not-allowed"
+                className="w-full inline-flex items-center justify-center gap-2.5 rounded-2xl bg-[#E0483E] hover:bg-[#C93B32] disabled:bg-[#DFCEB5] disabled:text-[#7D6654] text-[#FFF9EE] border-b-4 border-[#9C251D] disabled:border-[#C7B398] font-display text-lg font-extrabold py-4 px-6 shadow-md transition-transform active:translate-y-0.5 cursor-pointer disabled:cursor-not-allowed"
               >
-                <Play className="w-6 h-6 fill-current" />
+                <Play className="w-5 h-5 fill-current" />
                 <span>
-                  Bắt đầu cuộc đua ({snapshot.playerCount} người chơi)
+                  Bắt đầu cuộc đua · Start ({snapshot.playerCount})
                 </span>
               </button>
-            </div>
-          </section>
+            )}
 
-          {/* Right Column: Joined Cotton Candy Roster */}
-          <section className="lg:col-span-7 bg-[#FFFDF8] border border-[#E5D5BA] rounded-2xl p-6 shadow-sm flex flex-col">
-            <div className="flex items-center justify-between gap-4 pb-4 border-b border-[#EFE3CE]">
-              <div className="flex items-center gap-2.5">
-                <Users className="w-5 h-5 text-[#B8292F]" />
-                <h2 className="font-display text-xl font-bold">
-                  Danh sách vận động viên
-                </h2>
-              </div>
-              <div className="font-mono-num text-base font-bold text-[#2C1810]">
-                {snapshot.playerCount} / {snapshot.maxPlayers}
-              </div>
-            </div>
+            {isRacing && (
+              <div className="space-y-2">
+                <div className="flex items-center justify-between rounded-xl bg-[#24140E] text-[#FFF9EE] px-4 py-2.5 text-sm font-bold">
+                  <span>
+                    {snapshot.status === 'countdown'
+                      ? `Đếm ngược: ${snapshot.countdownRemaining}`
+                      : 'Đang đua trực tiếp'}
+                  </span>
+                  <span className="font-mono-num text-[#F7C948]">
+                    {formatElapsed(snapshot.elapsedMs)}
+                  </span>
+                </div>
 
-            {snapshot.players.length === 0 ? (
-              <div className="flex-1 min-h-[320px] flex flex-col items-center justify-center text-center px-4">
-                <p className="font-display text-2xl font-bold text-[#5C4033]">
-                  Đang chờ người chơi vào đường đua…
-                </p>
-                <p className="mt-2 text-sm text-[#7A5B47] max-w-md">
-                  Khách tham gia lễ hội quét mã QR bên trái hoặc nhập mã{' '}
-                  <span className="font-mono-num font-bold text-[#B8292F]">
-                    {snapshot.roomCode}
-                  </span>{' '}
-                  trên trình duyệt điện thoại để nhận nhân vật kẹo bông gòn.
-                </p>
-              </div>
-            ) : (
-              <div
-                className="mt-4 grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-3 max-h-[540px] overflow-y-auto pr-1"
-                data-testid="lobby-player-list"
-              >
-                {snapshot.players.map((p) => (
-                  <div
-                    key={p.id}
-                    className="flex flex-col items-center rounded-xl bg-[#FFF8EB] border border-[#EDE0C8] p-2.5 text-center"
-                  >
-                    <CottonCandyAvatar character={p.character} size={64} />
-                    <p
-                      className="mt-1 text-sm font-bold text-[#2C1810] w-full truncate"
-                      title={p.nickname}
+                {confirmAbort ? (
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={handleAbortRace}
+                      className="flex-1 rounded-xl bg-[#B93A32] hover:bg-[#9C251D] text-white font-bold py-3 text-sm cursor-pointer"
                     >
-                      {p.nickname}
-                    </p>
-                    <p className="text-[11px] text-[#7A5B47] w-full truncate">
-                      {p.connected || p.isBot ? 'Sẵn sàng' : 'Tạm ngắt kết nối'}
-                    </p>
+                      Xác nhận dừng cuộc đua
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setConfirmAbort(false)}
+                      className="rounded-xl bg-[#EFE1C6] text-[#2A1810] font-bold px-4 py-3 text-sm cursor-pointer"
+                    >
+                      Giữ lại
+                    </button>
                   </div>
-                ))}
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => setConfirmAbort(true)}
+                    className="w-full inline-flex items-center justify-center gap-2 rounded-xl bg-[#FFF1EE] hover:bg-[#FFE2DC] border border-[#E7A299] text-[#B93A32] font-bold py-3 text-sm cursor-pointer"
+                  >
+                    <Square className="w-4 h-4 fill-current" />
+                    <span>Dừng khẩn cấp · Abort Race</span>
+                  </button>
+                )}
               </div>
             )}
-          </section>
-        </main>
-      </div>
-    );
-  }
 
-  // FULLSCREEN PROJECTOR RACE / COUNTDOWN / PODIUM / ABORTED VIEW
-  return (
-    <div
-      ref={hostRootRef}
-      className="relative w-screen h-screen overflow-hidden bg-[#1C100B]"
-      data-testid="host-race-stage"
-    >
-      {/* 60fps Fixed-Camera Canvas World */}
-      <RaceCanvas snapshot={snapshot} onSceneChange={setCurrentScene} />
-
-      {/* Top-Left Compact TOP 10 Leaderboard (Unobtrusive, keeps Finish Line on Right 100% clear) */}
-      <aside
-        className="pointer-events-none fixed top-3 left-3 z-20 w-60 rounded-xl bg-[#24140E]/85 border border-amber-200/20 p-3 text-[#FFF8EB] shadow-xl"
-        aria-label="Bảng xếp hạng Top 10"
-      >
-        <div className="flex items-center justify-between text-xs font-bold uppercase tracking-wider text-amber-300 pb-1.5 border-b border-white/10">
-          <span>Top 10 Dẫn Đầu</span>
-          <span className="font-mono-num text-[#FFF8EB]/80">
-            {snapshot.connectedCount}/{snapshot.playerCount}
-          </span>
-        </div>
-        <ol className="mt-1.5 space-y-1 text-xs">
-          {snapshot.top10.map((p, idx) => (
-            <li
-              key={p.id}
-              className="flex items-center justify-between gap-2 leading-tight"
-            >
-              <div className="flex items-center gap-1.5 min-w-0">
-                <span
-                  className={`font-mono-num w-4 text-right font-bold shrink-0 ${
-                    idx === 0
-                      ? 'text-amber-300'
-                      : idx === 1
-                        ? 'text-slate-200'
-                        : idx === 2
-                          ? 'text-orange-300'
-                          : 'text-white/60'
-                  }`}
+            {(snapshot.status === 'podium' || snapshot.status === 'aborted') && (
+              <div className="grid grid-cols-2 gap-2.5">
+                <button
+                  type="button"
+                  onClick={handleResetToLobby}
+                  data-start="true"
+                  className="inline-flex items-center justify-center gap-2 rounded-2xl bg-[#E0483E] hover:bg-[#C93B32] text-[#FFF9EE] border-b-4 border-[#9C251D] font-display font-extrabold py-3.5 px-4 text-sm cursor-pointer"
                 >
-                  {p.finishedPlace ?? idx + 1}
-                </span>
-                <span className="truncate font-semibold">{p.nickname}</span>
+                  <RotateCcw className="w-4 h-4" />
+                  <span>Đua ván mới</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={handleSwitchToRealRoom}
+                  className="inline-flex items-center justify-center gap-2 rounded-2xl bg-[#FFFDF8] hover:bg-[#F5EBD8] border border-[#DFC79E] text-[#2A1810] font-display font-bold py-3.5 px-4 text-sm cursor-pointer"
+                >
+                  <span>Tạo phòng mới</span>
+                </button>
               </div>
-              <span className="font-mono-num text-[11px] text-amber-200/90 shrink-0">
-                {p.finishedPlace !== null
-                  ? 'ĐÍCH'
-                  : `${Math.round(p.progress * 100)}%`}
-              </span>
-            </li>
-          ))}
-        </ol>
-      </aside>
-
-      {/* Top-Right Compact Scenery Caption + Time + Host Controls */}
-      <div className="fixed top-3 right-3 z-20 flex flex-wrap items-center justify-end gap-2">
-        {snapshot.isDemo && (
-          <div className="rounded-lg bg-amber-400 text-[#2C1810] px-3 py-1.5 text-xs font-extrabold uppercase tracking-wide shadow">
-            Thử nghiệm · {snapshot.playerCount} VĐV
-          </div>
-        )}
-
-        {currentScene && (
-          <div className="rounded-lg bg-[#24140E]/85 border border-amber-200/20 px-3 py-1.5 text-[#FFF8EB] shadow">
-            <span className="text-xs font-bold text-amber-300">
-              {currentScene.titleVi}
-            </span>
-            <span className="mx-1.5 text-white/30" aria-hidden="true">·</span>
-            <span className="text-xs text-white/80 hidden md:inline">
-              {currentScene.subtitleVi}
-            </span>
-          </div>
-        )}
-
-        <div className="rounded-lg bg-[#24140E]/85 border border-amber-200/20 px-3 py-1.5 text-[#FFF8EB] font-mono-num text-sm font-bold shadow">
-          {formatElapsed(snapshot.elapsedMs)}
-        </div>
-
-        <button
-          type="button"
-          onClick={handleToggleAudio}
-          className="rounded-lg bg-[#24140E]/85 hover:bg-[#3A2218] border border-amber-200/25 p-2 text-[#FFF8EB] shadow cursor-pointer"
-          aria-label={muted || !audioUnlocked ? 'Bật âm thanh' : 'Tắt âm thanh'}
-        >
-          {muted || !audioUnlocked ? (
-            <VolumeX className="w-4 h-4 text-amber-300" />
-          ) : (
-            <Volume2 className="w-4 h-4 text-emerald-300" />
-          )}
-        </button>
-
-        <button
-          type="button"
-          onClick={handleToggleFullscreen}
-          className="rounded-lg bg-[#24140E]/85 hover:bg-[#3A2218] border border-amber-200/25 p-2 text-[#FFF8EB] shadow cursor-pointer"
-          aria-label="Toàn màn hình"
-        >
-          {isFullscreen ? (
-            <Minimize2 className="w-4 h-4" />
-          ) : (
-            <Maximize2 className="w-4 h-4" />
-          )}
-        </button>
-
-        {(snapshot.status === 'countdown' || snapshot.status === 'racing') && (
-          confirmAbort ? (
-            <div className="flex items-center gap-1.5 rounded-lg bg-[#991B1B] border border-red-300/40 px-2.5 py-1 text-xs font-bold text-white shadow">
-              <button
-                type="button"
-                onClick={handleAbortRace}
-                className="underline cursor-pointer whitespace-nowrap"
-              >
-                Xác nhận dừng đua
-              </button>
-              <span aria-hidden="true">/</span>
-              <button
-                type="button"
-                onClick={() => setConfirmAbort(false)}
-                className="opacity-80 hover:opacity-100 cursor-pointer"
-              >
-                Không
-              </button>
-            </div>
-          ) : (
-            <button
-              type="button"
-              onClick={() => setConfirmAbort(true)}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-[#24140E]/85 hover:bg-[#7F1D1D] border border-red-300/30 px-3 py-1.5 text-xs font-bold text-red-200 shadow cursor-pointer whitespace-nowrap"
-            >
-              <Square className="w-3.5 h-3.5 fill-current" />
-              <span>Hủy đua</span>
-            </button>
-          )
-        )}
-      </div>
-
-      {/* Synchronized 3-2-1-GO Center Overlay */}
-      {snapshot.status === 'countdown' && (
-        <div
-          className="pointer-events-none fixed inset-0 z-30 flex items-center justify-center bg-black/25"
-          data-testid="countdown-overlay"
-        >
-          <div className="text-center">
-            <p className="font-display text-2xl font-bold text-amber-200 tracking-wide">
-              Chuẩn bị xuất phát!
-            </p>
-            <p className="mt-2 font-display text-8xl sm:text-9xl font-extrabold text-[#FFF9EB] drop-shadow-[0_6px_20px_rgba(0,0,0,0.6)] font-mono-num">
-              {snapshot.countdownRemaining}
-            </p>
-          </div>
-        </div>
-      )}
-
-      {showGoFlash && snapshot.status === 'racing' && (
-        <div className="pointer-events-none fixed inset-0 z-30 flex items-center justify-center">
-          <div className="font-display text-6xl sm:text-8xl font-extrabold text-amber-300 drop-shadow-[0_6px_24px_rgba(0,0,0,0.75)]">
-            XUẤT PHÁT!
-          </div>
-        </div>
-      )}
-
-      {/* Top-3 Podium Overlay */}
-      {snapshot.status === 'podium' && (
-        <PodiumOverlay
-          snapshot={snapshot}
-          isHost
-          onPlayAgain={handleResetToLobby}
-          onNewRoom={handleSwitchToRealRoom}
-        />
-      )}
-
-      {/* Aborted Race Card (Does NOT fabricate finishers) */}
-      {snapshot.status === 'aborted' && (
-        <div
-          className="fixed inset-0 z-40 flex items-center justify-center bg-[#1C100B]/85 px-4 text-[#FFF8EB]"
-          data-testid="aborted-overlay"
-        >
-          <div className="w-full max-w-md rounded-2xl bg-[#2A1811] border border-amber-200/20 p-6 text-center shadow-2xl">
-            <h2 className="font-display text-2xl font-extrabold text-amber-300">
-              Lượt đua đã kết thúc sớm
-            </h2>
-            <p className="mt-2 text-sm text-[#EADAC3]">
-              {snapshot.abortedReason || 'Chủ phòng đã dừng lượt đua này.'}
-            </p>
-            {snapshot.podium.length > 0 ? (
-              <div className="mt-4 rounded-xl bg-black/25 p-3 text-left text-sm">
-                <p className="font-semibold text-amber-200 mb-1.5">
-                  Người đã về đích trước khi dừng:
-                </p>
-                {snapshot.podium.map((p) => (
-                  <p key={p.id} className="text-white/90">
-                    Hạng {p.finishedPlace}: {p.nickname}
-                  </p>
-                ))}
-              </div>
-            ) : (
-              <p className="mt-3 text-xs text-white/60">
-                Chưa có vận động viên nào về đích trong lượt đua này.
-              </p>
             )}
-            <div className="mt-6 flex justify-center gap-3">
-              <button
-                type="button"
-                onClick={handleResetToLobby}
-                className="inline-flex items-center gap-2 rounded-xl bg-amber-400 hover:bg-amber-300 text-[#2C1810] font-bold px-5 py-2.5 text-sm cursor-pointer"
-              >
-                <RotateCcw className="w-4 h-4" />
-                <span>Mở lại sảnh chờ</span>
-              </button>
+          </div>
+        </section>
+
+        {/* Right Column: Participant Management & Live Standings */}
+        <section className="lg:col-span-7 rounded-3xl bg-[#FFF9EE] border border-[#E6D4B6] p-5 sm:p-6 shadow-sm flex flex-col">
+          <div className="flex items-center justify-between gap-4 pb-4 border-b border-[#EFE1C6]">
+            <div className="flex items-center gap-2.5">
+              <Users className="w-5 h-5 text-[#16796F]" />
+              <h2 className="font-display text-lg sm:text-xl font-extrabold">
+                {isLobby
+                  ? 'Quản lý người chơi · Participants'
+                  : 'Diễn biến đường đua · Live Standings'}
+              </h2>
+            </div>
+            <div className="font-mono-num text-base font-extrabold text-[#2A1810]">
+              {snapshot.playerCount} / {snapshot.maxPlayers}
             </div>
           </div>
-        </div>
-      )}
+
+          {snapshot.players.length === 0 ? (
+            <div className="flex-1 min-h-[340px] flex flex-col items-center justify-center text-center px-6">
+              <p className="font-display text-2xl font-extrabold text-[#5A3F32]">
+                Đang chờ người chơi vào phòng…
+              </p>
+              <p className="mt-1.5 text-sm text-[#6E4F40] max-w-md">
+                Mở màn hình chiếu cho khán giả quét mã QR hoặc nhập mã phòng{' '}
+                <span className="font-mono-num font-extrabold text-[#E0483E]">
+                  {snapshot.roomCode}
+                </span>
+                .
+              </p>
+            </div>
+          ) : (
+            <div
+              className="mt-4 grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-2.5 max-h-[540px] overflow-y-auto pr-1"
+              data-testid="mc-player-list"
+            >
+              {snapshot.players.map((p) => (
+                <div
+                  key={p.id}
+                  className="flex items-center justify-between gap-2.5 rounded-2xl bg-white border border-[#EDE0C8] px-3 py-2.5"
+                >
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <img
+                      src={p.character.spriteUrl}
+                      alt={p.character.displayLabel}
+                      width={38}
+                      height={38}
+                      className="w-9 h-9 object-contain shrink-0"
+                    />
+                    <div className="min-w-0">
+                      <p
+                        className="text-sm font-bold text-[#2A1810] truncate"
+                        title={p.nickname}
+                      >
+                        {p.nickname}
+                      </p>
+                      <p className="text-[11px] font-semibold text-[#6E4F40] truncate">
+                        {isLobby
+                          ? p.connected || p.isBot
+                            ? 'Sẵn sàng'
+                            : 'Mất kết nối'
+                          : p.finishedPlace !== null
+                            ? `Về đích · Hạng ${p.finishedPlace}`
+                            : `#${p.rank} · ${Math.round(p.progress * 100)}%`}
+                      </p>
+                    </div>
+                  </div>
+
+                  {isLobby && !p.isBot && (
+                    <button
+                      type="button"
+                      onClick={() => handleRemovePlayer(p.id)}
+                      className="rounded-lg p-1.5 text-[#8A6D5B] hover:text-[#E0483E] hover:bg-[#FFF1EE] transition-colors cursor-pointer shrink-0"
+                      aria-label={`Mời ${p.nickname} rời phòng`}
+                      title="Mời rời phòng"
+                    >
+                      <Trash2 className="w-4 h-4" />
+                    </button>
+                  )}
+                </div>
+              ))}
+            </div>
+          )}
+        </section>
+      </main>
     </div>
   );
 }

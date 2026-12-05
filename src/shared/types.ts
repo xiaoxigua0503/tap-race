@@ -26,10 +26,26 @@ export type CottonAccessory =
   | 'red-ribbon'
   | 'hoa-mai';
 
+export type CottonSpriteId =
+  | 'candy-01'
+  | 'candy-02'
+  | 'candy-03'
+  | 'candy-04'
+  | 'candy-05'
+  | 'candy-06'
+  | 'candy-07'
+  | 'candy-08'
+  | 'candy-09'
+  | 'candy-10'
+  | 'candy-11'
+  | 'candy-12';
+
 export type CottonExpression = 'happy' | 'cheerful' | 'determined' | 'wink';
 
 export interface CottonCharacter {
   comboKey: string;
+  spriteId: CottonSpriteId;
+  spriteUrl: string;
   silhouette: CottonSilhouette;
   paletteId: CottonPaletteId;
   accessory: CottonAccessory;

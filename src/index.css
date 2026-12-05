@@ -20,7 +20,7 @@ body {
   padding: 0;
   font-family: var(--font-sans);
   background-color: #fbf4e6;
-  color: #2c1810;
+  color: #2a1810;
   -webkit-tap-highlight-color: transparent;
 }
 
@@ -70,4 +70,23 @@ body {
 
 .animate-podium-rise {
   animation: podium-rise 480ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+@keyframes countdown-pop {
+  0% {
+    opacity: 0;
+    transform: scale(0.76);
+  }
+  60% {
+    opacity: 1;
+    transform: scale(1.06);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+.animate-countdown-pop {
+  animation: countdown-pop 280ms cubic-bezier(0.16, 1, 0.3, 1) both;
 }

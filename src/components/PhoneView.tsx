@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { io, type Socket } from 'socket.io-client';
-import { Wifi, WifiOff, Trophy } from 'lucide-react';
+import { ArrowLeft, Trophy, WifiOff } from 'lucide-react';
 import type { PhonePlayerState, TapBatchAck } from '../shared/types';
 import { CottonCandyAvatar } from './CottonCandyAvatar';
 
@@ -47,7 +47,6 @@ export function PhoneView({ initialRoomCode = '', onExitToHome }: PhoneViewProps
 
   stateRef.current = playerState;
 
-  // Keep body state attribute updated
   useEffect(() => {
     if (!playerState) {
       document.body.dataset.state = 'title';
@@ -70,7 +69,6 @@ export function PhoneView({ initialRoomCode = '', onExitToHome }: PhoneViewProps
     setPlayerState(next);
   }, []);
 
-  // Socket.IO connection + automatic reconnect with saved player identity
   useEffect(() => {
     const sock = io({
       transports: ['websocket', 'polling'],
@@ -82,7 +80,6 @@ export function PhoneView({ initialRoomCode = '', onExitToHome }: PhoneViewProps
 
     sock.on('connect', () => {
       setConnected(true);
-      // Try saved session if matching initialRoomCode (or no code override)
       let saved: SavedPlayerSession | null = sessionRef.current;
       if (!saved) {
         try {
@@ -111,8 +108,6 @@ export function PhoneView({ initialRoomCode = '', onExitToHome }: PhoneViewProps
           (res: {
             ok: boolean;
             state?: PhonePlayerState;
-            playerId?: string;
-            playerToken?: string;
           }) => {
             if (res?.ok && res.state) {
               sessionRef.current = saved;
@@ -134,6 +129,18 @@ export function PhoneView({ initialRoomCode = '', onExitToHome }: PhoneViewProps
 
     sock.on('phone:state', (next: PhonePlayerState) => {
       applyServerState(next);
+    });
+
+    sock.on('player:removed', (data: { reason?: string }) => {
+      sessionRef.current = null;
+      pendingTapsRef.current = 0;
+      try {
+        sessionStorage.removeItem(PLAYER_SESSION_KEY);
+      } catch {}
+      setPlayerState(null);
+      setJoinError(
+        data?.reason || 'MC đã mời bạn rời phòng chờ. Bạn có thể tham gia lại.',
+      );
     });
 
     sock.on('room:snapshot', (snap) => {
@@ -222,17 +229,17 @@ export function PhoneView({ initialRoomCode = '', onExitToHome }: PhoneViewProps
     e.preventDefault();
     const sock = socketRef.current;
     if (!sock || !sock.connected) {
-      setJoinError('Đang kết nối máy chủ, vui lòng thử lại sau giây lát.');
+      setJoinError('Đang kết nối máy chủ… / Connecting…');
       return;
     }
     const cleanCode = roomInput.trim().toUpperCase();
     const cleanNick = nicknameInput.trim();
     if (cleanCode.length < 3) {
-      setJoinError('Vui lòng nhập mã phòng hợp lệ.');
+      setJoinError('Nhập mã phòng 4 ký tự / Enter the room code.');
       return;
     }
     if (cleanNick.length < 1) {
-      setJoinError('Vui lòng nhập tên hiển thị của bạn.');
+      setJoinError('Nhập tên của bạn / Enter your name.');
       return;
     }
 
@@ -305,48 +312,60 @@ export function PhoneView({ initialRoomCode = '', onExitToHome }: PhoneViewProps
     }, 430);
   };
 
-  // JOIN SCREEN (Portrait Mobile Optimized)
+  // ==============================================================
+  // JOIN SCREEN (Portrait Mobile Guest Entry — No Google Login)
+  // ==============================================================
   if (!playerState) {
     return (
-      <div className="min-h-dvh bg-[#FBF4E6] text-[#2C1810] flex flex-col justify-between px-5 py-6">
-        <div className="max-w-md w-full mx-auto">
+      <div
+        className="min-h-dvh bg-[#FBF4E6] text-[#2A1810] flex flex-col justify-between px-5 py-5 max-w-md mx-auto"
+        data-testid="phone-join-screen"
+      >
+        <div>
           <div className="flex items-center justify-between">
             <button
               type="button"
               onClick={onExitToHome}
-              className="text-sm font-semibold text-[#6E4F40] hover:text-[#2C1810] py-2 cursor-pointer"
+              className="inline-flex items-center gap-1.5 rounded-xl bg-[#F3E6CE] hover:bg-[#EBD9B7] px-3 py-2 text-xs font-bold text-[#2A1810] cursor-pointer"
             >
-              ← Quay lại
+              <ArrowLeft className="w-3.5 h-3.5" />
+              <span>Trang chủ</span>
             </button>
-            <div className="flex items-center gap-1.5 text-xs font-semibold">
-              {connected ? (
-                <span className="text-emerald-700 flex items-center gap-1">
-                  <Wifi className="w-3.5 h-3.5" /> Sẵn sàng
-                </span>
-              ) : (
-                <span className="text-amber-700 flex items-center gap-1">
-                  <WifiOff className="w-3.5 h-3.5" /> Đang kết nối…
-                </span>
-              )}
-            </div>
+
+            <span className="font-display text-xs font-extrabold tracking-widest text-[#16796F] uppercase">
+              VIETNAM CANDY RACE
+            </span>
           </div>
 
-          <div className="mt-6">
-            <h1 className="font-display text-3xl font-extrabold text-[#B8292F] text-balance">
+          {!connected && (
+            <div
+              role="status"
+              className="mt-4 rounded-2xl bg-[#FEF4D6] border border-[#E6C068] px-3.5 py-2.5 text-xs font-bold text-[#6E480A] flex items-center justify-center gap-2"
+            >
+              <WifiOff className="w-4 h-4 shrink-0" />
+              <span>Đang kết nối máy chủ… / Connecting…</span>
+            </div>
+          )}
+
+          <div className="mt-7 text-center">
+            <h1 className="font-display text-3xl sm:text-4xl font-extrabold text-[#2A1810] leading-tight">
               Hành trình xuyên Việt
             </h1>
-            <p className="mt-1.5 text-sm text-[#5C4033]">
-              Nhập mã phòng trên màn hình chính và tên của bạn để nhận kẹo bông gòn.
+            <p className="mt-1.5 font-display text-sm font-bold text-[#16796F]">
+              Quét mã. Nhập tên. Vào cuộc!
+            </p>
+            <p className="text-xs font-semibold text-[#6E4F40]">
+              Scan. Pick a name. Join the race!
             </p>
           </div>
 
-          <form onSubmit={handleJoinSubmit} className="mt-6 space-y-4">
+          <form onSubmit={handleJoinSubmit} className="mt-7 space-y-4">
             <div>
               <label
                 htmlFor="room-code-input"
-                className="block text-sm font-semibold text-[#2C1810] mb-1.5"
+                className="block text-sm font-bold text-[#2A1810] mb-1.5"
               >
-                Mã phòng
+                Mã phòng · Room code
               </label>
               <input
                 id="room-code-input"
@@ -357,16 +376,16 @@ export function PhoneView({ initialRoomCode = '', onExitToHome }: PhoneViewProps
                 maxLength={8}
                 autoCapitalize="characters"
                 autoComplete="off"
-                className="w-full rounded-xl border border-[#DFCBB0] bg-white px-4 py-3.5 font-mono-num text-xl font-bold tracking-widest uppercase text-[#2C1810] focus:outline-none focus:ring-2 focus:ring-[#D9383A]"
+                className="w-full rounded-2xl border-2 border-[#DFC79E] bg-white px-4 py-3.5 font-mono-num text-2xl font-extrabold tracking-[0.2em] uppercase text-[#E0483E] text-center focus:outline-none focus:border-[#16796F]"
               />
             </div>
 
             <div>
               <label
                 htmlFor="nickname-input"
-                className="block text-sm font-semibold text-[#2C1810] mb-1.5"
+                className="block text-sm font-bold text-[#2A1810] mb-1.5"
               >
-                Tên hiển thị (tối đa 24 ký tự)
+                Tên của bạn · Your name
               </label>
               <input
                 id="nickname-input"
@@ -376,14 +395,14 @@ export function PhoneView({ initialRoomCode = '', onExitToHome }: PhoneViewProps
                 placeholder="VD: Minh Anh"
                 maxLength={24}
                 autoComplete="nickname"
-                className="w-full rounded-xl border border-[#DFCBB0] bg-white px-4 py-3.5 text-base font-medium text-[#2C1810] focus:outline-none focus:ring-2 focus:ring-[#D9383A]"
+                className="w-full rounded-2xl border-2 border-[#DFC79E] bg-white px-4 py-3.5 text-base font-semibold text-[#2A1810] focus:outline-none focus:border-[#16796F]"
               />
             </div>
 
             {joinError && (
               <p
                 role="alert"
-                className="rounded-xl bg-red-50 border border-red-200 px-4 py-3 text-sm font-semibold text-[#B8292F]"
+                className="rounded-2xl bg-[#FFF0ED] border border-[#E9A69C] px-4 py-3 text-sm font-bold text-[#B93A32] text-center"
               >
                 {joinError}
               </p>
@@ -392,21 +411,23 @@ export function PhoneView({ initialRoomCode = '', onExitToHome }: PhoneViewProps
             <button
               type="submit"
               disabled={joining || !connected}
-              className="w-full rounded-xl bg-[#D9383A] hover:bg-[#BE2B2D] disabled:bg-[#D9C7B2] text-white font-display text-lg font-bold py-4 px-6 shadow-md transition-transform active:scale-[0.99] cursor-pointer"
+              className="w-full rounded-2xl bg-[#E0483E] hover:bg-[#C93B32] disabled:bg-[#D9C7B2] text-[#FFF9EE] border-b-4 border-[#9C251D] disabled:border-[#BFB09B] font-display text-lg font-extrabold py-4 px-6 shadow-md transition-transform active:translate-y-0.5 cursor-pointer disabled:cursor-not-allowed"
             >
-              {joining ? 'Đang tham gia…' : 'Tham gia đường đua'}
+              {joining ? 'Đang vào phòng…' : 'Tham gia · Join'}
             </button>
           </form>
         </div>
 
-        <p className="mt-8 text-center text-xs text-[#8A6D5B]">
-          Điện thoại tự động tắt âm để giữ không gian lễ hội.
+        <p className="mt-6 text-center text-xs font-medium text-[#8A6D5B]">
+          Âm thanh chỉ phát trên màn hình chính · Silent on phone
         </p>
       </div>
     );
   }
 
-  // CONTROLLER SCREEN
+  // ==============================================================
+  // CONTROLLER SCREEN (Lobby -> Countdown -> Tap -> Finished/Podium)
+  // ==============================================================
   const { player } = playerState;
   const pct = Math.round(player.progress * 100);
   const canTap =
@@ -416,90 +437,90 @@ export function PhoneView({ initialRoomCode = '', onExitToHome }: PhoneViewProps
 
   return (
     <div
-      className="phone-tap-surface min-h-dvh max-h-dvh overflow-hidden bg-[#FBF4E6] text-[#2C1810] flex flex-col justify-between px-4 py-3 max-w-md mx-auto"
+      className="phone-tap-surface min-h-dvh max-h-dvh overflow-hidden bg-[#FBF4E6] text-[#2A1810] flex flex-col justify-between px-4 py-3.5 max-w-md mx-auto"
       data-testid="phone-controller"
     >
-      {/* Compact Top Info Strip */}
-      <header className="flex items-center justify-between gap-2 pb-2 border-b border-[#E8D8BC]">
+      {/* Compact Game Identity & Room Header */}
+      <header className="flex items-center justify-between gap-2 pb-2.5 border-b border-[#E6D4B6]">
         <div className="min-w-0">
-          <p className="text-xs text-[#7A5B47] font-mono-num">
-            Phòng {playerState.roomCode}
-            {playerState.status === 'lobby' && (
-              <>
-                <span className="mx-1.5">·</span>
-                <button
-                  type="button"
-                  onClick={handleLeaveRoom}
-                  className="underline text-[#B8292F] cursor-pointer"
-                >
-                  Đổi tên
-                </button>
-              </>
-            )}
+          <p className="text-[11px] font-extrabold text-[#16796F] uppercase tracking-wider leading-none">
+            Hành trình xuyên Việt
           </p>
-          <p className="font-display text-lg font-extrabold truncate">
+          <p className="mt-1 font-display text-lg font-extrabold truncate leading-tight">
             {player.nickname}
           </p>
         </div>
 
         <div className="text-right shrink-0">
-          {connected ? (
-            <span className="inline-flex items-center gap-1 text-xs font-semibold text-emerald-700">
-              <Wifi className="w-3.5 h-3.5" /> Đã kết nối
-            </span>
-          ) : (
-            <span className="inline-flex items-center gap-1 text-xs font-bold text-[#B8292F]">
-              <WifiOff className="w-3.5 h-3.5" /> Đang kết nối lại…
-            </span>
+          <p className="font-mono-num text-sm font-extrabold text-[#E0483E]">
+            {playerState.roomCode}
+          </p>
+          {playerState.status === 'lobby' && (
+            <button
+              type="button"
+              onClick={handleLeaveRoom}
+              className="text-xs font-bold text-[#6E4F40] hover:text-[#E0483E] underline cursor-pointer"
+            >
+              Đổi tên · Leave
+            </button>
           )}
         </div>
       </header>
 
-      {/* Disconnected Warning Banner */}
+      {/* Disconnection Warning Banner (Shown ONLY when disconnected) */}
       {!connected && (
         <div
           role="status"
-          className="mt-2 rounded-xl bg-amber-100 border border-amber-300 px-3 py-2 text-xs font-semibold text-amber-950 text-center"
+          data-testid="phone-disconnected-banner"
+          className="mt-2 rounded-2xl bg-[#FEF4D6] border-2 border-[#E6C068] px-3 py-2 text-xs font-bold text-[#6E480A] flex items-center justify-center gap-2 text-center"
         >
-          Mất kết nối mạng — Tạm dừng nhận chạm và đang tự động kết nối lại…
+          <WifiOff className="w-4 h-4 shrink-0" />
+          <span>Mất kết nối — Đang tự kết nối lại… / Reconnecting…</span>
         </div>
       )}
 
-      {/* Character & Server-Confirmed Progress Card */}
-      <section className="my-2 rounded-2xl bg-[#FFFDF8] border border-[#E5D5BA] p-4 shadow-sm flex flex-col items-center">
-        <CottonCandyAvatar
-          character={player.character}
-          size={108}
-          animate={canTap}
-          isFinished={player.finishedPlace !== null}
-        />
+      {/* Prominent Assigned Cotton Candy Character Card */}
+      <section className="my-2.5 rounded-3xl bg-[#FFF9EE] border-2 border-[#E6CA94] p-5 shadow-sm flex flex-col items-center">
+        <div className="relative flex items-center justify-center">
+          <div
+            className="absolute w-28 h-28 rounded-full bg-[#FFE9B8]/75"
+            aria-hidden="true"
+          />
+          <CottonCandyAvatar
+            character={player.character}
+            size={122}
+            animate={canTap}
+            isFinished={player.finishedPlace !== null}
+            className="relative z-10"
+          />
+        </div>
 
-        <p className="mt-1 text-xs font-semibold text-[#7A5B47] text-center">
+        <p className="mt-1.5 font-display text-base font-extrabold text-[#2A1810] text-center">
           {player.character.displayLabel}
         </p>
 
-        {/* Server-confirmed metrics */}
-        <div className="mt-3 w-full grid grid-cols-2 gap-3 text-center pt-3 border-t border-[#F0E3CC]">
+        {/* Compact Rank & Progress */}
+        <div className="mt-3.5 w-full grid grid-cols-2 gap-3 text-center pt-3 border-t border-[#EFE1C6]">
           <div>
-            <p className="text-[11px] font-semibold uppercase tracking-wide text-[#7A5B47]">
-              Thứ hạng hiện tại
+            <p className="text-[11px] font-bold text-[#6E4F40]">
+              Hạng · Rank
             </p>
             <p
-              className="font-mono-num text-2xl font-extrabold text-[#B8292F]"
+              className="font-mono-num text-2xl font-extrabold text-[#E0483E]"
               data-testid="phone-rank"
             >
               #{player.rank}
-              <span className="text-sm font-semibold text-[#7A5B47]">
+              <span className="text-sm font-bold text-[#8A6D5B]">
                 /{playerState.totalPlayers}
               </span>
             </p>
           </div>
           <div>
-            <p className="text-[11px] font-semibold uppercase tracking-wide text-[#7A5B47]">
-              Tiến độ máy chủ
+            <p className="text-[11px] font-bold text-[#6E4F40]">
+              Tiến độ · Progress
             </p>
             <p
-              className="font-mono-num text-2xl font-extrabold text-[#2C1810]"
+              className="font-mono-num text-2xl font-extrabold text-[#16796F]"
               data-testid="phone-progress"
             >
               {pct}%
@@ -507,64 +528,63 @@ export function PhoneView({ initialRoomCode = '', onExitToHome }: PhoneViewProps
           </div>
         </div>
 
-        {/* Progress Bar */}
-        <div className="mt-2.5 w-full h-3 rounded-full bg-[#EFE3CE] overflow-hidden">
+        <div className="mt-2.5 w-full h-3.5 rounded-full bg-[#EFE1C6] overflow-hidden">
           <div
-            className="h-full bg-[#D9383A] transition-all duration-150"
+            className="h-full bg-[#16796F] transition-all duration-150"
             style={{ width: `${pct}%` }}
           />
         </div>
-        <p className="mt-1.5 font-mono-num text-xs text-[#6E4F40]">
-          {player.acceptedTaps} / {playerState.config.targetTaps} bước hợp lệ
-        </p>
       </section>
 
-      {/* Bottom Ergonomic Thumb-Zone Tap Area or Results Summary */}
-      <section className="relative flex-1 min-h-[190px] max-h-[300px] flex flex-col justify-end pb-1">
+      {/* Ergonomic Bottom Thumb-Zone Action Surface */}
+      <section className="relative flex-1 min-h-[210px] max-h-[340px] flex flex-col justify-end pb-1">
         {playerState.status === 'podium' ? (
-          <div className="h-full rounded-2xl bg-[#2C1810] text-[#FFF9EB] p-4 flex flex-col justify-center items-center text-center">
-            <Trophy className="w-8 h-8 text-amber-300" />
-            <h2 className="mt-1 font-display text-xl font-extrabold text-amber-300">
-              {player.finishedPlace
-                ? `Tuyệt vời! Bạn đạt Hạng ${player.finishedPlace}`
-                : `Cuộc đua kết thúc · Bạn hạng #${player.rank}`}
+          <div
+            className="h-full rounded-3xl bg-[#24140E] border-2 border-[#E6CA94]/50 text-[#FFF9EE] p-4 flex flex-col justify-center items-center text-center shadow-lg"
+            data-testid="phone-podium-summary"
+          >
+            <Trophy className="w-7 h-7 text-[#F7C948]" />
+            <h2 className="mt-1 font-display text-xl font-extrabold text-[#F7C948]">
+              Chúc mừng! · Congratulations!
             </h2>
+            <p className="mt-0.5 text-sm font-bold text-[#FFF9EE]">
+              {player.finishedPlace
+                ? `Bạn về đích Hạng ${player.finishedPlace}!`
+                : `Bạn xếp hạng #${player.rank}`}
+            </p>
+
             <div className="mt-2.5 w-full space-y-1 text-xs">
               {playerState.podium.map((w) => (
                 <div
                   key={w.id}
-                  className="flex justify-between px-3 py-1 rounded bg-white/10"
+                  className="flex justify-between items-center px-3 py-1.5 rounded-xl bg-white/10"
                 >
-                  <span className="font-bold text-amber-200">
-                    Hạng {w.finishedPlace}: {w.nickname}
+                  <span className="font-bold text-[#FFE58F] truncate">
+                    {w.finishedPlace}. {w.nickname}
                   </span>
-                  <span className="font-mono-num">
+                  <span className="font-mono-num shrink-0 ml-2">
                     {w.finishTimeMs ? `${(w.finishTimeMs / 1000).toFixed(2)}s` : ''}
                   </span>
                 </div>
               ))}
             </div>
-            <p className="mt-2 text-[11px] text-white/70">
-              Chờ chủ phòng mở ván mới để đua tiếp nhé!
-            </p>
           </div>
         ) : playerState.status === 'aborted' ? (
-          <div className="h-full rounded-2xl bg-[#2C1810] text-[#FFF9EB] p-4 flex flex-col justify-center items-center text-center">
-            <p className="font-display text-lg font-bold text-amber-300">
-              Lượt đua đã dừng sớm
+          <div className="h-full rounded-3xl bg-[#24140E] text-[#FFF9EE] p-4 flex flex-col justify-center items-center text-center">
+            <p className="font-display text-lg font-extrabold text-[#F7C948]">
+              Lượt đua đã kết thúc sớm
             </p>
-            <p className="mt-1 text-xs text-white/80">
-              Chờ chủ phòng mở lại sảnh chờ cho ván tiếp theo.
+            <p className="mt-0.5 text-xs font-semibold text-[#F5DFC0]">
+              Race ended early · Chờ ván mới nhé!
             </p>
           </div>
         ) : (
           <div className="relative h-full">
-            {/* Floating local feedback pops */}
             {tapPops.map((pop) => (
               <span
                 key={pop.id}
                 style={{ left: `calc(50% + ${pop.xOffset}px)` }}
-                className="pointer-events-none absolute top-4 z-20 font-display text-2xl font-extrabold text-amber-200 drop-shadow animate-tap-pop"
+                className="pointer-events-none absolute top-3 z-20 font-display text-2xl font-extrabold text-[#FFE58F] drop-shadow animate-tap-pop"
               >
                 +1
               </span>
@@ -575,51 +595,60 @@ export function PhoneView({ initialRoomCode = '', onExitToHome }: PhoneViewProps
               onPointerDown={handleTapPointerDown}
               disabled={!canTap}
               data-testid="tap-button"
-              className={`phone-tap-surface w-full h-full min-h-[175px] rounded-3xl font-display flex flex-col items-center justify-center shadow-lg transition-transform duration-75 ${
+              className={`phone-tap-surface w-full h-full min-h-[175px] rounded-3xl font-display flex flex-col items-center justify-center shadow-lg transition-transform duration-75 px-4 text-center ${
                 canTap
                   ? isPressed
-                    ? 'scale-[0.96] bg-[#B8292F] text-white border-b-2 border-[#7D1919]'
-                    : 'scale-100 bg-[#D9383A] text-white border-b-8 border-[#9E1F24] active:scale-[0.96]'
-                  : 'bg-[#E5D5BA] text-[#6E4F40] border-b-4 border-[#CDB795] cursor-not-allowed'
+                    ? 'scale-[0.96] bg-[#C93B32] text-[#FFF9EE] border-b-2 border-[#8A1F18]'
+                    : 'scale-100 bg-[#E0483E] text-[#FFF9EE] border-b-[8px] border-[#9C251D]'
+                  : player.finishedPlace !== null
+                    ? 'bg-[#16796F] text-[#FFF9EE] border-b-[6px] border-[#0D4A44]'
+                    : 'bg-[#EADBC1] text-[#4F372A] border-b-[6px] border-[#CEB996] cursor-not-allowed'
               }`}
             >
               {player.finishedPlace !== null ? (
                 <>
                   <span className="text-3xl font-extrabold">
-                    ĐÃ VỀ ĐÍCH! HẠNG {player.finishedPlace}
+                    Về đích! Hạng {player.finishedPlace}
                   </span>
-                  <span className="mt-1 text-sm font-medium">
-                    Đang chờ các bạn khác hoàn thành…
+                  <span className="mt-1 text-sm font-bold opacity-90">
+                    Finished!
                   </span>
                 </>
               ) : playerState.status === 'lobby' ? (
                 <>
-                  <span className="text-2xl font-extrabold">
-                    ĐANG CHỜ XUẤT PHÁT
+                  <span className="text-2xl font-extrabold text-[#2A1810]">
+                    Sẵn sàng chưa?
                   </span>
-                  <span className="mt-1 text-sm font-medium">
-                    Nhìn lên màn hình chính nhé!
+                  <span className="mt-1 text-sm font-bold text-[#16796F]">
+                    Ready to race?
                   </span>
                 </>
               ) : playerState.status === 'countdown' ? (
                 <>
-                  <span className="text-5xl font-extrabold font-mono-num">
+                  <span className="text-6xl font-extrabold font-mono-num text-[#E0483E] leading-none">
                     {playerState.countdownRemaining}
                   </span>
-                  <span className="mt-1 text-sm font-bold">
-                    SẴN SÀNG CHẠM LIÊN TỤC!
+                  <span className="mt-1.5 text-sm font-extrabold text-[#2A1810]">
+                    Sẵn sàng chưa? · Ready to race?
                   </span>
                 </>
               ) : !connected ? (
-                <span className="text-xl font-bold">TẠM DỪNG DO MẤT MẠNG</span>
+                <span className="text-xl font-extrabold">
+                  Tạm dừng · Reconnecting…
+                </span>
               ) : (
                 <>
-                  <span className="text-3xl sm:text-4xl font-extrabold tracking-wide">
-                    CHẠM ĐỂ CHẠY!
+                  <span className="text-3xl font-extrabold tracking-tight">
+                    Chạm để bứt phá!
                   </span>
-                  <span className="mt-1.5 text-sm font-semibold opacity-90 font-mono-num">
-                    Đã chạm: {localTapCount}
+                  <span className="mt-1 text-base font-bold opacity-95">
+                    Tap to race!
                   </span>
+                  {localTapCount > 0 && (
+                    <span className="mt-1.5 font-mono-num text-xs font-bold opacity-85">
+                      {localTapCount}
+                    </span>
+                  )}
                 </>
               )}
             </button>

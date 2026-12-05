@@ -45,11 +45,16 @@ test('rejects 101st player gracefully and assigns unique character combos up to 
   const { roomCode } = engine.createRoom({ roomCodeOverride: 'FULL' });
 
   const comboKeys = new Set<string>();
+  const first12Sprites = new Set<string>();
   for (let i = 0; i < MAX_PLAYERS; i++) {
     const res = engine.joinPlayer({ roomCode, nickname: `VĐV ${i + 1}` });
     assert.equal(res.ok, true);
     comboKeys.add(res.state!.player.character.comboKey);
+    if (i < 12) {
+      first12Sprites.add(res.state!.player.character.spriteId);
+    }
   }
+  assert.equal(first12Sprites.size, 12);
   assert.equal(comboKeys.size, MAX_PLAYERS);
 
   const res101 = engine.joinPlayer({ roomCode, nickname: 'Người thứ 101' });
@@ -332,4 +337,28 @@ test('deterministic tie-breaking when multiple racers cross in same batch evalua
     res.newlyFinished.map((p) => p.nickname),
     ['B', 'A'],
   );
+});
+
+test('host can remove a player in lobby with valid hostSecret', () => {
+  const engine = new RaceEngine(() => 0.3);
+  const { roomCode, hostSecret } = engine.createRoom({ roomCodeOverride: 'KICK' });
+
+  const p1 = engine.joinPlayer({ roomCode, nickname: 'Người A' });
+  const p2 = engine.joinPlayer({ roomCode, nickname: 'Người B' });
+  assert.equal(p1.ok, true);
+  assert.equal(p2.ok, true);
+
+  // Player cannot remove another player
+  const bad = engine.removePlayer(roomCode, p1.playerToken!, p2.playerId!);
+  assert.equal(bad.ok, false);
+
+  // Host can remove in lobby
+  const good = engine.removePlayer(roomCode, hostSecret, p2.playerId!);
+  assert.equal(good.ok, true);
+  assert.equal(good.snapshot?.playerCount, 1);
+
+  // Cannot remove during countdown/racing
+  engine.startCountdown(roomCode, hostSecret);
+  const midRace = engine.removePlayer(roomCode, hostSecret, p1.playerId!);
+  assert.equal(midRace.ok, false);
 });

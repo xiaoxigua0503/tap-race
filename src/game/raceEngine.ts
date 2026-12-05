@@ -163,7 +163,25 @@ export class RaceEngine {
       room.usedComboKeys.clear();
       available = ALL_CHARACTER_COMBOS;
     }
-    const chosen = available[Math.floor(this.rng() * available.length)];
+
+    // Balance sprite assignment evenly so all 12 distinct character designs appear before any repeat
+    const spriteCounts = new Map<string, number>();
+    for (const p of room.players.values()) {
+      spriteCounts.set(
+        p.character.spriteId,
+        (spriteCounts.get(p.character.spriteId) ?? 0) + 1,
+      );
+    }
+    let minCount = Infinity;
+    for (const c of available) {
+      const cnt = spriteCounts.get(c.spriteId) ?? 0;
+      if (cnt < minCount) minCount = cnt;
+    }
+    const balancedPool = available.filter(
+      (c) => (spriteCounts.get(c.spriteId) ?? 0) === minCount,
+    );
+
+    const chosen = balancedPool[Math.floor(this.rng() * balancedPool.length)];
     room.usedComboKeys.add(chosen.comboKey);
     const expr =
       EXPRESSION_LIST[Math.floor(this.rng() * EXPRESSION_LIST.length)];
@@ -324,6 +342,31 @@ export class RaceEngine {
     if (player && !player.isBot) {
       player.connected = connected;
     }
+  }
+
+  public removePlayer(
+    roomCode: string,
+    hostSecret: string,
+    playerId: string,
+    nowMs = Date.now(),
+  ): { ok: boolean; error?: string; snapshot?: RoomSnapshot } {
+    const room = this.verifyHost(roomCode, hostSecret);
+    if (!room) {
+      return { ok: false, error: 'Chỉ chủ phòng mới có quyền quản lý người chơi.' };
+    }
+    if (room.status !== 'lobby') {
+      return {
+        ok: false,
+        error: 'Chỉ có thể mời người chơi rời phòng khi đang ở sảnh chờ.',
+      };
+    }
+    const existing = room.players.get(playerId);
+    if (!existing) {
+      return { ok: false, error: 'Không tìm thấy người chơi này trong phòng.' };
+    }
+    room.players.delete(playerId);
+    room.usedComboKeys.delete(existing.character.comboKey);
+    return { ok: true, snapshot: this.getRoomSnapshot(room.roomCode, nowMs)! };
   }
 
   public populateDemoRacers(

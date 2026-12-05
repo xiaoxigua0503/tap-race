@@ -1,23 +1,29 @@
+import { COTTON_SPRITE_ROSTER } from '../shared/characters';
+
 /**
- * Optional local asset replacement slots.
- * Drop files into `public/assets/...` following these paths to override
- * built-in procedural illustrations or synthesized Web Audio effects.
+ * Local WebP visual assets and optional audio files served directly from `public/assets/...`.
  */
 export const ASSET_SLOTS = {
   backgrounds: {
-    halong: '/assets/backgrounds/halong.jpg',
-    trangan: '/assets/backgrounds/trangan.jpg',
-    hue: '/assets/backgrounds/hue.jpg',
-    hoian: '/assets/backgrounds/hoian.jpg',
-    mientay: '/assets/backgrounds/mientay.jpg',
+    halong: '/assets/backgrounds/halong.webp',
+    trangan: '/assets/backgrounds/trangan.webp',
+    hue: '/assets/backgrounds/hue.webp',
+    hoian: '/assets/backgrounds/hoian.webp',
+    mientay: '/assets/backgrounds/mientay.webp',
   },
   characters: {
-    'classic-cloud': '/assets/characters/classic-cloud.png',
-    'swirl-cone': '/assets/characters/swirl-cone.png',
-    'bear-tuft': '/assets/characters/bear-tuft.png',
-    'star-puff': '/assets/characters/star-puff.png',
-    'bunny-fluff': '/assets/characters/bunny-fluff.png',
-    'crown-bun': '/assets/characters/crown-bun.png',
+    'candy-01': '/assets/characters/candy_01.webp',
+    'candy-02': '/assets/characters/candy_02.webp',
+    'candy-03': '/assets/characters/candy_03.webp',
+    'candy-04': '/assets/characters/candy_04.webp',
+    'candy-05': '/assets/characters/candy_05.webp',
+    'candy-06': '/assets/characters/candy_06.webp',
+    'candy-07': '/assets/characters/candy_07.webp',
+    'candy-08': '/assets/characters/candy_08.webp',
+    'candy-09': '/assets/characters/candy_09.webp',
+    'candy-10': '/assets/characters/candy_10.webp',
+    'candy-11': '/assets/characters/candy_11.webp',
+    'candy-12': '/assets/characters/candy_12.webp',
   },
   audio: {
     lobby: '/assets/audio/lobby.mp3',
@@ -32,26 +38,144 @@ export const ASSET_SLOTS = {
 export type BackgroundId = keyof typeof ASSET_SLOTS.backgrounds;
 
 const loadedImages = new Map<string, HTMLImageElement | null>();
+const pendingPromises = new Map<string, Promise<HTMLImageElement | null>>();
+const listeners = new Map<string, Set<() => void>>();
+
+function notifyListeners(url: string): void {
+  const subs = listeners.get(url);
+  if (!subs) return;
+  for (const cb of subs) {
+    try {
+      cb();
+    } catch {}
+  }
+  listeners.delete(url);
+}
 
 /**
- * Non-blocking preload for optional custom PNG/JPG overrides.
- * Returns loaded image if present and valid, otherwise null (falls back to built-in vector art).
+ * Starts loading (and decoding) a local image asset and caches it once ready.
+ * Returns the HTMLImageElement immediately if already loaded & decoded, otherwise null.
  */
 export function tryLoadOptionalImage(url: string): HTMLImageElement | null {
   if (typeof window === 'undefined') return null;
-  if (loadedImages.has(url)) {
-    return loadedImages.get(url) ?? null;
+  const cached = loadedImages.get(url);
+  if (cached && cached.complete && cached.naturalWidth > 0) {
+    return cached;
   }
-  loadedImages.set(url, null);
-  const img = new Image();
-  img.onload = () => {
-    if (img.naturalWidth > 0) {
-      loadedImages.set(url, img);
-    }
-  };
-  img.onerror = () => {
-    loadedImages.set(url, null);
-  };
-  img.src = url;
+  if (!pendingPromises.has(url)) {
+    void preloadImageAsset(url);
+  }
   return null;
+}
+
+export function preloadImageAsset(url: string): Promise<HTMLImageElement | null> {
+  if (typeof window === 'undefined') return Promise.resolve(null);
+  const existing = loadedImages.get(url);
+  if (existing && existing.complete && existing.naturalWidth > 0) {
+    return Promise.resolve(existing);
+  }
+  const inflight = pendingPromises.get(url);
+  if (inflight) return inflight;
+
+  const promise = new Promise<HTMLImageElement | null>((resolve) => {
+    const img = new Image();
+    img.decoding = 'async';
+    img.onload = async () => {
+      try {
+        if (typeof img.decode === 'function') {
+          await img.decode();
+        }
+      } catch {}
+      if (img.naturalWidth > 0) {
+        loadedImages.set(url, img);
+        notifyListeners(url);
+        resolve(img);
+      } else {
+        loadedImages.set(url, null);
+        resolve(null);
+      }
+    };
+    img.onerror = () => {
+      loadedImages.set(url, null);
+      pendingPromises.delete(url);
+      resolve(null);
+    };
+    img.src = url;
+  });
+
+  pendingPromises.set(url, promise);
+  return promise;
+}
+
+export function onImageReady(url: string, cb: () => void): () => void {
+  const existing = loadedImages.get(url);
+  if (existing && existing.complete && existing.naturalWidth > 0) {
+    return () => {};
+  }
+  let set = listeners.get(url);
+  if (!set) {
+    set = new Set();
+    listeners.set(url, set);
+  }
+  set.add(cb);
+  void preloadImageAsset(url);
+  return () => {
+    set?.delete(cb);
+  };
+}
+
+let allAssetsPromise: Promise<void> | null = null;
+
+/**
+ * Preloads & decodes all 5 WebP Vietnam scenes and all 12 WebP cotton candy sprites before the race starts.
+ */
+export function preloadAllGameAssets(): Promise<void> {
+  if (typeof window === 'undefined') return Promise.resolve();
+  if (allAssetsPromise) return allAssetsPromise;
+  const urls: string[] = [
+    ...Object.values(ASSET_SLOTS.backgrounds),
+    ...COTTON_SPRITE_ROSTER.map((c) => c.url),
+  ];
+  allAssetsPromise = Promise.all(urls.map((u) => preloadImageAsset(u))).then(
+    () => undefined,
+  );
+  return allAssetsPromise;
+}
+
+let cachedSoftwareCanvasMode: boolean | null = null;
+
+/**
+ * Detects headless/software WebGL rasterizers (e.g., SwiftShader, llvmpipe)
+ * even when automation flags hide navigator.webdriver, allowing Canvas 2D
+ * to stay on pure CPU rasterization instead of queueing expensive software GL readbacks.
+ */
+export function isSoftwareCanvasMode(): boolean {
+  if (cachedSoftwareCanvasMode !== null) return cachedSoftwareCanvasMode;
+  if (typeof window === 'undefined' || typeof document === 'undefined') {
+    cachedSoftwareCanvasMode = false;
+    return false;
+  }
+  if (typeof navigator !== 'undefined' && navigator.webdriver) {
+    cachedSoftwareCanvasMode = true;
+    return true;
+  }
+  try {
+    const probe = document.createElement('canvas');
+    const gl = probe.getContext('webgl');
+    if (!gl) {
+      cachedSoftwareCanvasMode = true;
+      return true;
+    }
+    const dbg = gl.getExtension('WEBGL_debug_renderer_info');
+    const renderer = dbg
+      ? String(gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL))
+      : String(gl.getParameter(gl.RENDERER));
+    cachedSoftwareCanvasMode = /swiftshader|llvmpipe|software|mesa offscreen/i.test(
+      renderer,
+    );
+    return cachedSoftwareCanvasMode;
+  } catch {
+    cachedSoftwareCanvasMode = false;
+    return false;
+  }
 }
